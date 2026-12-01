@@ -336,7 +336,7 @@ npm run check       # all of the above
    is missing the workspace falls back to a temp directory and the session is unaffected.
 6. **Risk-control sliders cannot be automated.** When one fires, complete it in the
    sign-in window that just opened, then press 「重新登录」 again.
-7. **No image input.** The provider sends text blocks only.
+7. **Image input: some models only.** 「豆包 快速」 (`0`) and 「豆包 2.1 Turbo」 (`3`) declare image input, so an attached picture is uploaded and sent as an attachment block; every other model stays text-only and an attached picture is not sent.
 8. **Single account.** No account pool, no region switching, no check-in.
 
 ---

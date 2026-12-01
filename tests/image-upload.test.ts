@@ -1,0 +1,499 @@
+/**
+ * 图片输入端到端：上传链路 + 附件块 + 能力声明。
+ *
+ * 这里的期望值全部来自 2026-12-01 的真机抓包
+ * （D:/deepseek/project/_tmp_tickets/imagex-wire.md 与 upload-wire-fixture.json），
+ * 不是从实现里的常量重算出来的 —— 一个用被测常量推算期望值的测试永远不可能失败。
+ *
+ * 离线跑法：把 fetch 换成假上游，逐条断言请求形状。真机验证靠
+ * scripts/smoke-image-upload.mjs（不进 npm test，会消耗真实额度）。
+ */
+import { createHash } from 'node:crypto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER } from '../src/doubao-catalog.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
+import { toPiModel } from '../src/doubao-adapter.ts'
+import { DOUBAO_MODELS } from '../src/doubao-catalog.ts'
+import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
+
+vi.mock('../src/doubao-profile.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/doubao-profile.ts')>()
+  return { ...actual, listDoubaoProfiles: () => [], findDoubaoUserDataDir: () => undefined }
+})
+
+const realFetch = globalThis.fetch
+const credentials: DoubaoCredentials = {
+  ok: true,
+  header: REQUIRED_COOKIE_NAMES.map((name) => String(name) + '=test').join('; '),
+  pairs: new Map(REQUIRED_COOKIE_NAMES.map((name) => [name, 'test'])),
+}
+
+/** 抓包里的那张 1x1 PNG：70 字节、md5 2cd8bde4…、crc32 0795a426。 */
+const PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
+const PNG_DATA_URL = 'data:image/png;base64,' + PNG_BYTES.toString('base64')
+
+/** ImageX 那两个接口的固定应答（键名照抄抓包）。 */
+const STORE_URI = 'tos-cn-i-a9rns2rl98/9bdf864ae68b4d1fab6992df475524a5.png'
+const SESSION_KEY = 'session-key-from-apply'
+const AUTH = 'SpaceKey/a9rns2rl98/1/:version:v2:jwt'
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function sseResponse(chunks: string[]): Response {
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+}
+
+function frame(event: string, data: unknown): string {
+  return 'id: 1\nevent: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'
+}
+
+const ANSWER_FRAMES = [
+  frame('SSE_ACK', { ack_client_meta: { conversation_id: 'conv-img' } }),
+  frame('STREAM_CHUNK', {
+    patch_op: [{
+      patch_object: 1,
+      patch_type: 1,
+      patch_value: {
+        content_block: [{
+          block_type: 10000,
+          block_id: 'ans-img',
+          parent_id: '',
+          content: { text_block: { text: '这是一张 1x1 的 PNG。' } },
+        }],
+      },
+    }],
+  }),
+  frame('SSE_REPLY_END', { end_type: 1 }),
+]
+
+interface Wire {
+  calls: Array<{ url: string; method: string; headers: Record<string, string>; body: string }>
+}
+
+/** 假上游：按 URL 把四步链路与 completion 分辨开，并记录每一次请求。 */
+function stubUpstream(
+  wire: Wire,
+  overrides: {
+    apply?: () => Response
+    commit?: () => Response
+    put?: () => Response
+    preHandle?: () => Response
+  } = {},
+): void {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    if (url.startsWith('http://127.0.0.1:')) return realFetch(input as RequestInfo | URL, init)
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = typeof init?.body === 'string' ? init.body : ''
+    wire.calls.push({ url, method, headers: (init?.headers ?? {}) as Record<string, string>, body })
+    if (url.includes('/quota/summary/')) {
+      return json({ data: { window_limit_section: { usage_exhausted: false } } })
+    }
+    if (url.includes('/alice/resource/prepare_upload')) {
+      return json({
+        code: 0,
+        msg: '',
+        data: {
+          service_id: 'a9rns2rl98',
+          upload_path_prefix: 'rc/pc/bot-chat',
+          upload_host: 'imagex.bytedanceapi.com',
+          upload_auth_token: {
+            access_key: 'AK TP'.replace(' ', ''),
+            secret_key: 'secret',
+            session_token: 'STS2token',
+            expired_time: '2026-12-01T19:09:03+08:00',
+            current_time: '2026-12-01T18:09:03+08:00',
+          },
+        },
+      })
+    }
+    if (url.includes('Action=ApplyImageUpload')) {
+      return overrides.apply?.() ?? json({
+        ResponseMetadata: { RequestId: 'req-apply', Action: 'ApplyImageUpload', Version: '2018-08-01' },
+        Result: {
+          UploadAddress: {
+            StoreInfos: [{ StoreUri: STORE_URI, Auth: AUTH, UploadID: 'upload-id-1' }],
+            UploadHosts: ['tos-lf-x.snssdk.com'],
+            UploadHeader: null,
+            SessionKey: SESSION_KEY,
+            Cloud: '',
+            CloudAuth: '',
+            Idc: '',
+            Cluster: 'default',
+          },
+        },
+      })
+    }
+    if (url.startsWith('https://tos-lf-x.snssdk.com/upload/v1/')) {
+      return overrides.put?.() ?? json({ code: 2000 })
+    }
+    if (url.includes('Action=CommitImageUpload')) {
+      return overrides.commit?.() ?? json({
+        ResponseMetadata: { RequestId: 'req-commit' },
+        Result: {
+          Results: [{ Uri: STORE_URI, UriStatus: 2000 }],
+          RequestId: 'req-commit',
+          PluginResult: [{
+            FileName: 'probe3.png',
+            SourceUri: STORE_URI,
+            ImageUri: STORE_URI,
+            ImageWidth: 1,
+            ImageHeight: 1,
+            ImageMd5: '2cd8bde463f5d82aae0f0cec061d6b8f',
+            ImageFormat: 'png',
+            ImageSize: 70,
+          }],
+        },
+      })
+    }
+    if (url.includes('/alice/message/pre_handle_v2_without_conv')) {
+      return overrides.preHandle?.() ?? json({ code: 0, data: { pre_generate_id: '63146471954711554' } })
+    }
+    if (url.includes('/chat/completion')) return sseResponse(ANSWER_FRAMES)
+    throw new Error('unexpected fetch in test: ' + url)
+  }))
+}
+
+function findCall(wire: Wire, needle: string): { url: string; method: string; headers: Record<string, string>; body: string } {
+  const call = wire.calls.find((c) => c.url.includes(needle))
+  if (call === undefined) throw new Error('no upstream call matched ' + needle)
+  return call
+}
+
+let shims: DoubaoShim[] = []
+
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  for (const shim of shims.splice(0)) await shim.close()
+})
+
+async function postChat(shim: DoubaoShim, payload: unknown): Promise<Response> {
+  const base = await shim.baseUrl()
+  return realFetch(base + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + shim.token(), 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+describe('ImageX 签名形状', () => {
+  it('签名头照抄抓包：GET 只签 date/security-token，POST 多签请求体哈希', async () => {
+    const { signImageX } = await import('../src/doubao-upload.ts')
+    const base = {
+      path: '/top/v1',
+      query: [['Action', 'ApplyImageUpload'], ['ServiceId', 'a9rns2rl98']] as Array<[string, string]>,
+      amzDate: '20261201T100843Z',
+      accessKey: 'AK',
+      secretKey: 'SK',
+      sessionToken: 'TOKEN',
+    }
+    const get = signImageX({ ...base, method: 'GET' })
+    expect(get.Authorization).toContain('Credential=AK/20261201/cn-north-1/imagex/aws4_request')
+    expect(get.Authorization).toContain('SignedHeaders=x-amz-date;x-amz-security-token,')
+    expect(get.Authorization).toMatch(/Signature=[0-9a-f]{64}$/)
+    expect(get['x-amz-security-token']).toBe('TOKEN')
+    expect(get['x-amz-content-sha256']).toBeUndefined()
+
+    const post = signImageX({ ...base, method: 'POST', body: '{"SessionKey":"x"}' })
+    expect(post.Authorization).toContain('SignedHeaders=x-amz-content-sha256;x-amz-date;x-amz-security-token,')
+    // 请求体哈希必须是真算出来的 sha256，不是空串哈希也不是常量。
+    expect(post['x-amz-content-sha256']).toBe(
+      createHash('sha256').update('{"SessionKey":"x"}').digest('hex'),
+    )
+  })
+})
+
+describe('图片输入能力声明', () => {
+  it('只有能读图的对话模型声明 image，生图别名与工作任务模型不声明', () => {
+    const inputOf = (id: string): readonly string[] => {
+      const info = DOUBAO_MODELS.find((m) => m.id === id)
+      if (info === undefined) throw new Error('missing model ' + id)
+      return toPiModel(info, 'http://127.0.0.1:1/v1', DOUBAO_PROVIDER).input as readonly string[]
+    }
+    expect(inputOf('0')).toEqual(['text', 'image'])
+    expect(inputOf('3')).toEqual(['text', 'image'])
+    // 「工作任务」模型走的是另一条 Agent 通道，未核验读图，不能声明。
+    expect(inputOf('5')).toEqual(['text'])
+    expect(inputOf('seed-lite-7b')).toEqual(['text'])
+    expect(inputOf('9')).toEqual(['text'])
+    // 生图别名是产出图片，不是读入图片。
+    expect(inputOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text'])
+  })
+})
+
+describe('图片输入端到端（四步链路）', () => {
+  it('把消息里的图片走完 上传→预处理→附件块，并把文本块一起发出去', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire)
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '这张图里是什么？' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+    expect(response.status).toBe(200)
+
+    // ① 申请上传凭证：抓包里的三个常量。
+    const prepare = findCall(wire, '/alice/resource/prepare_upload')
+    expect(prepare.method).toBe('POST')
+    expect(JSON.parse(prepare.body)).toEqual({ tenant_id: '5', scene_id: '5', resource_type: 2 })
+
+    // ②a ApplyImageUpload：GET，参数带真实文件大小与扩展名（含点号）。
+    const apply = findCall(wire, 'Action=ApplyImageUpload')
+    expect(apply.method).toBe('GET')
+    const applyUrl = new URL(apply.url)
+    expect(applyUrl.origin + applyUrl.pathname).toBe('https://www.doubao.com/top/v1')
+    expect(applyUrl.searchParams.get('Version')).toBe('2018-08-01')
+    expect(applyUrl.searchParams.get('ServiceId')).toBe('a9rns2rl98')
+    expect(applyUrl.searchParams.get('FileSize')).toBe('70')
+    expect(applyUrl.searchParams.get('FileExtension')).toBe('.png')
+
+    // ②b 直传：URL 自己拼，带头是 Auth + 8 位十六进制 CRC32。
+    const put = findCall(wire, '/upload/v1/')
+    expect(put.url).toBe('https://tos-lf-x.snssdk.com/upload/v1/' + STORE_URI)
+    expect(put.headers.Authorization).toBe(AUTH)
+    // 期望值独立于实现：0795a426 是这张 70 字节 PNG 的 CRC32。
+    expect(put.headers['Content-CRC32']).toBe('0795a426')
+
+    // ②c CommitImageUpload：只带 SessionKey。
+    const commit = findCall(wire, 'Action=CommitImageUpload')
+    expect(commit.method).toBe('POST')
+    expect(new URL(commit.url).searchParams.get('ServiceId')).toBe('a9rns2rl98')
+    expect(JSON.parse(commit.body)).toEqual({ SessionKey: SESSION_KEY })
+
+    // ③ 预处理：上行实体的键与层级照抄抓包。
+    const preHandle = findCall(wire, '/alice/message/pre_handle_v2_without_conv')
+    const preBody = JSON.parse(preHandle.body) as any
+    expect(preBody.uplink_entity.entity_type).toBe(2)
+    const entity = preBody.uplink_entity.entity_content
+    expect(entity.file).toEqual({
+      file_name: 'image.png',
+      key: STORE_URI,
+      md5: '2cd8bde463f5d82aae0f0cec061d6b8f',
+      file_type: 2,
+      image: { key: STORE_URI },
+      size: 70,
+    })
+    expect(entity.image).toEqual({ key: STORE_URI })
+    expect(typeof preBody.uplink_entity.identifier).toBe('string')
+    expect(preBody.bot_id).toBe('7338286299411103781')
+
+    // ④ 发消息：文本块 + 10052 附件块并存，identifier 用第③步那个。
+    const chat = findCall(wire, '/chat/completion')
+    const chatBody = JSON.parse(chat.body) as any
+    const blocks = chatBody.messages[0].content_block as any[]
+    expect(blocks.map((b) => b.block_type)).toEqual([10000, 10052])
+    expect(blocks[0].content.text_block.text).toContain('这张图里是什么？')
+    const attachment = blocks[1].content.attachment_block.attachments[0]
+    expect(attachment).toMatchObject({
+      type: 1,
+      identifier: preBody.uplink_entity.identifier,
+      parse_state: 0,
+      review_state: 1,
+      upload_status: 1,
+      progress: 100,
+      src: '',
+      image: {
+        name: 'image.png',
+        uri: STORE_URI,
+        image_ori: { url: '', width: 1, height: 1, format: 'png', url_formats: {} },
+      },
+    })
+    expect(blocks[1].parent_id).toBe('')
+  })
+
+  it('一条消息里的多张图片放进同一个附件块的多个 attachments', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire)
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '比较这两张图' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+    expect(response.status).toBe(200)
+
+    // 每张图各走一遍完整四步链路。
+    expect(wire.calls.filter((c) => c.url.includes('/alice/resource/prepare_upload'))).toHaveLength(2)
+    expect(wire.calls.filter((c) => c.url.includes('Action=ApplyImageUpload'))).toHaveLength(2)
+
+    const chatBody = JSON.parse(findCall(wire, '/chat/completion').body) as any
+    const blocks = chatBody.messages[0].content_block as any[]
+    const attachments = blocks.flatMap((b) => b.block_type === 10052 ? b.content.attachment_block.attachments : [])
+    expect(attachments).toHaveLength(2)
+    const ids = attachments.map((a: any) => a.identifier)
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  it('纯文本请求的形状不变：没有 10052 块，也不碰上传链路', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire)
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{ role: 'user', content: '你好' }],
+    })
+    expect(response.status).toBe(200)
+    expect(wire.calls.some((c) => c.url.includes('/alice/resource/prepare_upload'))).toBe(false)
+    const blocks = (JSON.parse(findCall(wire, '/chat/completion').body) as any).messages[0].content_block
+    expect(blocks.map((b: any) => b.block_type)).toEqual([10000])
+  })
+})
+
+describe('上传失败不静默丢图', () => {
+  it('CommitImageUpload 返回非 2000 状态时整轮失败，并说明是上传失败', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire, {
+      commit: () => json({
+        ResponseMetadata: { RequestId: 'req-commit' },
+        Result: { Results: [{ Uri: STORE_URI, UriStatus: 5000 }], RequestId: 'req-commit', PluginResult: [] },
+      }),
+    })
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+
+    expect(response.status).not.toBe(200)
+    const payload = await response.json() as any
+    expect(String(payload.error.message)).toContain('上传')
+    // 整轮失败 = 一个字的回答都没发出去。
+    expect(wire.calls.some((c) => c.url.includes('/chat/completion'))).toBe(false)
+  })
+
+  it('登录态失效时上传失败算会话问题，不算网络问题', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire)
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    // prepare_upload 被服务端按登录态拒绝。
+    const prepareIndex = 0
+    const stubbed = globalThis.fetch as unknown as (i: any, init?: any) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = String(input)
+      if (url.includes('/alice/resource/prepare_upload')) {
+        wire.calls.push({ url, method: (init?.method ?? 'GET').toUpperCase(), headers: {}, body: '' })
+        return new Response('', { status: 401 })
+      }
+      return stubbed(input, init)
+    }))
+    void prepareIndex
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+    // 401 = 登录态（session_dead）；网络问题会是 502。归错类会把用户送去检查网络。
+    expect(response.status).toBe(401)
+    expect(response.headers.get('x-should-retry')).toBe('false')
+    const payload = await response.json() as any
+    expect(payload.error.code).not.toBe('TIMEOUT')
+    expect(payload.error.code).not.toBe('RATE_LIMIT')
+  })
+
+  it('无法读取的图片块让整轮失败，不会静默当作文本发出去', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire)
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          // 远端 URL 不是附件块能吃的形状；丢掉它就等于「模型没看见图」。
+          { type: 'image_url', image_url: { url: 'https://example.invalid/cat.png' } },
+        ],
+      }],
+    })
+
+    expect(response.status).not.toBe(200)
+    const payload = await response.json() as any
+    expect(String(payload.error.message)).toContain('图片')
+    expect(wire.calls.some((c) => c.url.includes('/chat/completion'))).toBe(false)
+  })
+
+  it('图片被上游审核拒绝时归类为审核问题，不归类为网络或额度', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire, {
+      commit: () => new Response(
+        JSON.stringify({ ResponseMetadata: { Error: { Code: 'RiskRejected', Message: '图片涉嫌违规，未通过审核' } } }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      ),
+    })
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+
+    expect(response.status).toBe(400)
+    const payload = await response.json() as any
+    expect(payload.error.code).toBe('CONTENT_BLOCKED')
+    expect(response.headers.get('x-should-retry')).toBe('false')
+  })
+})

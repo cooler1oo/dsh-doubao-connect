@@ -106,6 +106,7 @@ export {
   overflowIfOversized,
   type DoubaoShim,
 } from './doubao-shim.ts'
+export * from './doubao-upload.ts'
 export * from './doubao-tools.ts'
 export * from './doubao-tokens.ts'
 export * from './doubao-stats.ts'

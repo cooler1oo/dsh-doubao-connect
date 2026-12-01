@@ -325,6 +325,18 @@ export interface DoubaoModelInfo {
   /** True when the model runs in 「工作任务」 (`mode_id: "3"`, `agent_mode: 1`) mode. */
   taskMode?: boolean
   /**
+   * Whether this model reads images, i.e. what goes into pi-ai's `input`.
+   *
+   * NOT "the app shows an attachment button": the app shows it for every entry.
+   * This flag is a per-model capability claim, and declaring it on a model that
+   * cannot see the picture would make an uploaded image look silently ignored —
+   * the exact failure this ticket exists to remove. Only the chat-mode entries
+   * carry it; the 「工作任务」 routes go through a different agent channel whose
+   * image handling was never measured, and the image alias PRODUCES pictures
+   * rather than reading them.
+   */
+  image?: boolean
+  /**
    * Billing-multiplier tag exactly as the client menu renders it ("0.65x"), or
    * a campaign label ("限时优惠 0.01x").
    *
@@ -391,8 +403,8 @@ export const DOUBAO_MODELS: readonly DoubaoModelInfo[] = [
   // frames carried no 10040 container, while the same request on 2.1 Pro flipped
   // to `thinking: true`. Declaring `reasoning: false` is therefore what makes the
   // picker honest — it stops offering 低/中/高 on a route that cannot think.
-  { id: '0', name: '豆包 快速', reasoning: false },
-  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true },
+  { id: '0', name: '豆包 快速', reasoning: false, image: true },
+  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true, image: true },
   { id: 'seed-lite-7b', name: '豆包 2.1 Lite', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '9', name: '自动', badge: '工作任务', reasoning: true, taskMode: true },
