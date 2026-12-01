@@ -37,6 +37,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   ConversationStore,
+  SESSION_HEADER,
   continuationDelta,
   isContinuation,
   sessionKeyOf,
@@ -1229,7 +1230,13 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // this turn adds. A continuation sends only that delta plus the id the
       // server issued last time; anything uncertain starts a new conversation,
       // which is the previous behaviour and never worse.
-      const sessionKey = sessionKeyOf(parsed.messages)
+      // The Host names the session on every request; that name, not the
+      // transcript's opening, is what keeps one DSH session on one Doubao
+      // thread. It stays local: the shim only hashes it into a key.
+      const hostSessionId = typeof req.headers[SESSION_HEADER] === 'string'
+        ? (req.headers[SESSION_HEADER] as string)
+        : undefined
+      const sessionKey = sessionKeyOf(parsed.messages, hostSessionId)
       const known = sessions.get(sessionKey)
       // Image turns run standalone under `imageGen`; reusing a prior text or task
       // conversationId carries old mode/refusal context and causes text replies.
