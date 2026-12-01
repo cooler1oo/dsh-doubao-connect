@@ -163,7 +163,7 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 function debug(message: string): void {
   if (process.env.DSH_DOUBAO_CONNECT_RELAY_DEBUG !== '1') return
   try {
-    appendFileSync(join(homedir(), '.dsh', 'doubao-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
+    appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
   } catch { /* diagnostics never break a turn */ }
 }
 

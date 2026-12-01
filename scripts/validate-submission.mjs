@@ -115,6 +115,22 @@ ok('file name is <owner>__<repo>.yml (double underscore)',
 ok('url names the expected repository', url === `https://github.com/${OWNER}/${REPO}`, url)
 ok('name is <owner>/<repo>', name === `${OWNER}/${REPO}`, name)
 
+// Guard against the old repo name creeping back into identity values, or into
+// the repository part of the icon URL. The asset FILE name may legitimately keep
+// the old spelling (it is an upstream asset shipped under that name); only the
+// owner/repo segment must use the new name.
+const oldRepo = 'dsh-connect-doubao'
+const newRepo = REPO
+for (const [key, value] of Object.entries({ url, name })) {
+  ok(`${key} has no old repo name (${oldRepo})`, !value.includes(oldRepo), value)
+}
+const icon = unquote(map.icon ?? '')
+const iconRepo = icon.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\//)
+ok('icon URL points at the expected repository',
+  iconRepo !== null && iconRepo[1] === OWNER && iconRepo[2] === newRepo, icon)
+ok('icon URL repository part has no old repo name',
+  iconRepo !== null && !iconRepo[2].includes(oldRepo), icon)
+
 // --- 5. no placeholders remain -----------------------------------------------
 // Inverted from the previous run: once the owner is known, ANY leftover TODO is
 // a defect, not something to report.
