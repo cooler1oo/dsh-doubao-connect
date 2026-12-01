@@ -27,6 +27,7 @@ import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { piAiRuntimeInfo } from './pi-ai-runtime.ts'
 import type { PiAiGeneration } from './pi-ai-runtime.ts'
 import type { DoubaoShim } from './doubao-shim.ts'
+import { SESSION_HEADER } from './doubao-session.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
@@ -425,6 +426,13 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
 
   const adapter = new PiAiAdapter({
     profiles: () => profiles,
+    // The Harness stamps each call with the session it belongs to; forwarding it
+    // lets the shim keep one Doubao conversation per session instead of guessing
+    // from the transcript's opening. Loopback-only: the shim never forwards it.
+    prepareHeaders: (request, headers) => {
+      if (request.sessionId !== undefined) headers.set(SESSION_HEADER, String(request.sessionId))
+      return headers
+    },
     auth: INERT_AUTH,
     // The shim's per-process shared secret becomes the OpenAI apiKey, which
     // pi-ai sends as `Authorization: Bearer`. The shim validates it and never
