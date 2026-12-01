@@ -11,6 +11,7 @@
 - 需求与决策资产在 `dsh-doubao-connect-HANDOFF/`；每次会话开始先读 `dsh-doubao-connect-HANDOFF/risk-map/map.md`。
 - 源码在 `src/`（由基线完整仓库还原，比交接包里的 8 文件快照更全）。
 - 基线版权与 MIT 声明在 `LICENSE`，分叉须保留。
+- **安全未决事项必须留档**：`docs/security-open-items.md` 记录了尚未查清的账号异常事件与仍成立的风险面（持久化登录 Chrome profile、无鉴权 CDP、扩展注入）。该文件不得删除，改动涉及登录/凭据/浏览器启动参数时先读它。
 
 ## Agent skills
 
