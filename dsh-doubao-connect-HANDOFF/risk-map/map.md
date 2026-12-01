@@ -33,8 +33,9 @@ Charted: 2026-12-01
 **已决策（grilling，用户拍板）**：
 
 - [peer 声明与兼容策略](issues/03-peer-declaration-scope.md) — ①只针对 pi-ai 1.3.0，依赖同线（overrides 锁死 DSH 0.2.2-rc.5 + pi-ai 1.3.0），不保证旧内核 0.87；②peer 对齐 workbuddy `>=0.85.0 <0.88.0 || >=1.0.0-0 <2.0.0`（只为消除安装 warning）；③照搬 `import.meta.resolve` 代际判定 + 双分支幂等桥接。一致性：**声明宽、实际窄、代码保留双分支但只承诺 modern**。实施动作：provider 单类型直接赋值移除 `as unknown`、用 `withLegacyContext` 折字段、TS2345 单点助手。不改 fork 路线。
+- [08 环境验证](issues/08-verification-environment.md) — 本机实测：DSH 0.2.2-rc.5、宿主 pi-ai 1.3.0、Node 24/pnpm 12 工具链齐备，本地源码链路可用；原版未装（workbuddy 5.34.3 已装可作对照）；唯一 HITL 项是豆包账号+扫码（不阻塞决策）。注意：分叉本地 pi-ai 解析到 0.87.1，实施须 overrides 锁到 1.3.0。
 
-Charting 状态（2026-12-01 更新）：9 张工单，7 张已 resolved（6 research + 1 grilling/03）；当前 frontier 仅剩 [08-verification-environment](issues/08-verification-environment.md)（task，需用户在 Windows 环境执行——非本地可解）。[09-stage1-go-no-go](issues/09-stage1-go-no-go.md) 待 08 完成后解锁，是最后一张收口工单。按 wayfinder"每会话最多解决一张工单"，本会话已解决 03；09 留待 08 环境验证就绪后由用户拍板。
+Charting 状态（2026-12-01 更新）：9 张工单，8 张已 resolved（6 research + 1 grilling/03 + 1 task/08）；当前 frontier 仅剩 [09-stage1-go-no-go](issues/09-stage1-go-no-go.md)（grilling，最后一张收口工单，HITL，须用户拍板）。[08-verification-environment](issues/08-verification-environment.md) 已于本机实测 resolve：机器侧前置全齐（DSH 0.2.2-rc.5 / 宿主 pi-ai 1.3.0 / Node 24 / 本地链路安装方式），仅豆包账号+扫码一项留待用户本人确认，且不阻塞 go/no-go 决策。本会话解决 08；09 的材料已备妥，交由用户拍板。
 
 ## Not yet specified
 
