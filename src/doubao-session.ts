@@ -65,6 +65,23 @@ export const SESSION_MAX_ENTRIES = 256
  */
 export const SESSION_HEADER = 'x-dsh-doubao-session'
 
+/**
+ * Private header carrying WHY the host issues this call (pi-ai's `purpose`).
+ *
+ * A separate header from SESSION_HEADER on purpose: the session id says WHICH
+ * conversation, the purpose says WHETHER it may touch one at all, and the shim
+ * has to answer the second question first.
+ */
+export const PURPOSE_HEADER = 'x-dsh-doubao-purpose'
+
+/**
+ * The host's automatically generated session title.
+ *
+ * It reuses the main session id, so continuing it would append the title prompt
+ * to the user's real thread — worse than opening a spare conversation.
+ */
+export const TITLE_PURPOSE = 'session-title'
+
 function hashKey(seed: string): string {
   return createHash('sha256').update(seed).digest('hex').slice(0, 32)
 }

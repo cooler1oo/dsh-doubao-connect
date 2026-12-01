@@ -27,7 +27,7 @@ import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { piAiRuntimeInfo } from './pi-ai-runtime.ts'
 import type { PiAiGeneration } from './pi-ai-runtime.ts'
 import type { DoubaoShim } from './doubao-shim.ts'
-import { SESSION_HEADER } from './doubao-session.ts'
+import { PURPOSE_HEADER, SESSION_HEADER } from './doubao-session.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
@@ -431,6 +431,9 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     // from the transcript's opening. Loopback-only: the shim never forwards it.
     prepareHeaders: (request, headers) => {
       if (request.sessionId !== undefined) headers.set(SESSION_HEADER, String(request.sessionId))
+      // The host also says WHY it is calling: the title provider reuses the
+      // session id, so the shim must know not to continue that thread.
+      if (request.purpose !== undefined) headers.set(PURPOSE_HEADER, String(request.purpose))
       return headers
     },
     auth: INERT_AUTH,
