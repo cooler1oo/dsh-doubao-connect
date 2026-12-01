@@ -1,0 +1,33 @@
+# ② 开 PR 时：先查规矩，再只跑和这次改动相关的测试。要快。
+name: PR 快检查
+
+on:
+  pull_request:
+
+jobs:
+  fast:
+    if: ${{ !startsWith(github.head_ref, 'batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 规则检查（和 ① 一样，防止有人跳过本地钩子）
+        run: npm run lint --if-present
+      - name: 只跑和这次改动相关的测试
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          if git diff --name-only "$BASE...HEAD" | grep -qE '(^|/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[^/]*\.json|(vite|vitest|jest)\.config\.[^/]+)$|^\.github/'; then
+            npx vitest run --exclude '**/*.slow.test.*' --exclude '**/node_modules/**'
+            exit $?
+          fi
+          files=$(git diff --name-only --diff-filter=d "$BASE...HEAD" -- '*.js' '*.jsx' '*.ts' '*.tsx' '*.mjs' '*.cjs' '*.vue' '*.svelte')
+          if [ -z "$files" ]; then echo "这次没改代码文件，跳过"; exit 0; fi
+          npx vitest related --run --passWithNoTests --exclude '**/*.slow.test.*' --exclude '**/node_modules/**' $files

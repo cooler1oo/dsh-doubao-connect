@@ -1,0 +1,19 @@
+# ③ 合进默认分支之后：把全部测试（包括慢测试）跑一遍。
+name: 主分支全量测试
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 全部测试（包括慢测试）
+        run: npx vitest run
