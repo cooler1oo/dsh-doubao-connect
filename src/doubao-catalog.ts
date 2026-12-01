@@ -509,13 +509,13 @@ export function discoverDoubaoModels(
  * restriction — but it still only decides WHICH ENTRIES APPEAR IN DSH's MODEL
  * PICKER; the per-request choice is made by the DSH session, not here.
  *
- * `undefined` (never configured) serves the whole catalog: a first-run install
- * must show its models. Ids that no longer exist are dropped.
+ * `undefined` or empty (never configured) serves the whole catalog: a first-run
+ * install must show its models. Ids that no longer exist are dropped.
  *
- * A model DISCOVERED after the user last saved is kept even when it is not in
- * their tick list — otherwise a new Doubao release would be invisible until the
- * user thought to reopen the card and re-save, which is exactly the staleness
- * this path exists to remove.
+ * A model DISCOVERED after the user last saved is NOT auto-enabled: it is absent
+ * from this list and marked 「新」 in the card (`isNew`), so the user ticks it
+ * deliberately. Auto-enabling it would make the tick list advisory — that was
+ * the bug this replaced.
  */
 export function enabledModelsOf(
   enabledIds: string[] | undefined,
@@ -523,8 +523,7 @@ export function enabledModelsOf(
 ): DoubaoModelInfo[] {
   if (enabledIds === undefined || enabledIds.length === 0) return [...models]
   const wanted = new Set(enabledIds)
-  const known = new Set(DOUBAO_MODELS.map((model) => model.id))
-  return models.filter((model) => wanted.has(model.id) || !known.has(model.id))
+  return models.filter((model) => wanted.has(model.id))
 }
 
 /** One catalog entry as the card's checklist consumes it. */
@@ -538,6 +537,8 @@ export interface DoubaoCatalogEntry {
   rate: DoubaoModelRate | null
   /** Reasoning-effort levels this model offers. */
   reasoningLevels: Array<{ id: string; name: string; level: number; verified: boolean }>
+  /** True when the client discovered it after this release shipped (no static entry). */
+  isNew: boolean
 }
 
 export function doubaoCatalogEntries(
@@ -548,6 +549,9 @@ export function doubaoCatalogEntries(
     name: model.name,
     badge: model.badge ?? null,
     rate: model.rate ?? null,
+    // Discovered models are absent from the picker until ticked, so the card has
+    // to say why they are not there — otherwise they read as a failed refresh.
+    isNew: !isKnownModelId(model.id),
     // Empty for a no-CoT route. Advertising 低/中/高 here while the DSH picker
     // hides them would make the card and the picker disagree about the same
     // model, and the card is the one a user checks first.
