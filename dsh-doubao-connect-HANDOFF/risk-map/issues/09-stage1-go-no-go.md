@@ -1,5 +1,5 @@
 Type: grilling
-Status: unclaimed
+Status: resolved
 Area: 交付 / 决策收口
 Blocked by: 03-peer-declaration-scope, 04-isolation-namespace-audit, 05-loopback-shim-security, 06-upstream-protocol-stability, 07-compliance-boundary, 08-verification-environment
 
@@ -29,4 +29,25 @@ Blocked by: 03-peer-declaration-scope, 04-isolation-namespace-audit, 05-loopback
 **5. 实施须注意**：分叉本地 pi-ai 解析到 0.87.1，实施时须 overrides 锁到 1.3.0，否则重蹈覆辙。
 
 **决策点**：总体 go/no-go；修复范围取有界适配器改动还是更小范围；残留风险接受为已知限制还是新开工单；是否严守不改 fork 路线、阶段一只到单账号可用的边界；豆包账号与共存对比的安排。
+
+## Answer（用户拍板 2026-12-01 11:25 GMT+8）
+
+**结论：GO。风险面收口，地图完成，路径无雾。进入实施前先用 to-tickets 拆主线任务。**
+
+### 五项决策（grilling 收口）
+
+- **Q1 总体**：GO。8/8 前置工单结论可执行，修法有参照、环境齐备。
+- **Q2 修复范围**：按推荐的有界适配器改动——overrides 锁 pi-ai 1.3.0 + withLegacyContext 双分支桥接 + import.meta.resolve 代际判定 + TS2345 单点助手；不要更小范围。
+- **Q3 残留风险**：用户补充本插件不商用、不传播、仅个人使用。在此前提下五项残留风险（powershellPath 裸名 fallback、relay 内部状态机未知、上游变更时点未知、豆包服务条款原文未知、是否商用）全部接受为已知限制，用文档声明承接，不新开工单。其中「是否商用」已被个人使用决定直接消解。
+- **Q4 边界**：严守——不改 fork 路线、阶段一只做到单账号豆包可用，池化留到阶段二。
+- **Q5 账号与共存对比**：用户有豆包账号且可登录。原版 dsh-connect-doubao 插件不装（rc5 上本就无法用，且已有完整源码可直接查），不做运行时共存对比。
+
+### Q3 残留风险逐条影响（供实施阶段文档声明引用）
+
+1. **powershellPath 裸名 fallback**：理论 PATH 劫持面，前提有人在 PATH 目录放同名假程序；凭据 DPAPI 按当前用户密封，影响极低。个人自用可忽略，将来加固可去掉 fallback 只认绝对路径。
+2. **relay 内部状态机未知**：最多偶尔个别请求失败，不丢数据、不涉及安全；relay 只在普通对话兜底，验收标准为请求形态+200+非空回复。
+3. **上游变更时点未知**：豆包改协议可能致插件失效，逆向类插件通病，设计上消不掉，坏了再修。
+4. **豆包服务条款原文未知**：个人自用、不商用、不传播前提下暴露很小；若将来公开发布/商用需重新评估。
+5. **是否商用**：已由个人使用决定消解，不再是风险；MIT 署名义务仍保留。
+
 
