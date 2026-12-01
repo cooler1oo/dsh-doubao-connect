@@ -30,8 +30,8 @@ function body(overrides: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
-  delete process.env.DSH_DOUBAO_TASK
-  delete process.env.DSH_DOUBAO_MODE_ID
+  delete process.env.DSH_DOUBAO_CONNECT_TASK
+  delete process.env.DSH_DOUBAO_CONNECT_MODE_ID
 })
 
 describe('browser QR-session fingerprint overrides', () => {
@@ -198,7 +198,7 @@ describe('task mode stays opt-in and keeps its own shape', () => {
   })
 
   it('can be enabled by environment for a probe run', () => {
-    process.env.DSH_DOUBAO_TASK = '1'
+    process.env.DSH_DOUBAO_CONNECT_TASK = '1'
     expect(body().option.agent_mode).toBe(1)
   })
 })

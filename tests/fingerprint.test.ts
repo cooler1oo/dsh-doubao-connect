@@ -77,7 +77,7 @@ describe('browser fingerprint', () => {
     it('writes the same shape the upstream client reads back', () => {
       const fingerprint = fingerprintFromRequest(APP_URL, HEADERS)!
       const path = writeBrowserFingerprint(fingerprint)
-      expect(path.endsWith(join('.dsh', 'doubao-browser-fingerprint.json'))).toBe(true)
+      expect(path.endsWith(join('.dsh', 'dsh-doubao-connect-browser-fingerprint.json'))).toBe(true)
       const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
         userAgent?: string
         referer?: string
@@ -91,7 +91,7 @@ describe('browser fingerprint', () => {
       writeBrowserFingerprint(fingerprintFromRequest(APP_URL, HEADERS)!)
       expect(readBrowserFingerprint()?.query.aid).toBe('497858')
 
-      writeFileSync(join(home, '.dsh', 'doubao-browser-fingerprint.json'), '{"userAgent":"x"}', 'utf8')
+      writeFileSync(join(home, '.dsh', 'dsh-doubao-connect-browser-fingerprint.json'), '{"userAgent":"x"}', 'utf8')
       expect(readBrowserFingerprint()).toBeUndefined()
     })
   })

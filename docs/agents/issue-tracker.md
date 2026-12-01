@@ -2,7 +2,7 @@
 
 Issues and specs for this repo live as GitHub Issues at https://github.com/cooler1oo/dsh-doubao-connect.
 
-This environment reaches GitHub through the GitHub MCP server (preferred) or the `gh` CLI (logged in via keyring). Use whichever is available; never file issues into `mattpocock/skills` or the upstream `Wahwayhale/dsh-connect-doubao` unless the user owns them.
+This environment reaches GitHub through the GitHub MCP server (preferred) or the `gh` CLI (logged in via keyring). Use whichever is available; never file issues into `mattpocock/skills` or the upstream `Wahwayhale/dsh-doubao-connect` unless the user owns them.
 
 ## Conventions
 

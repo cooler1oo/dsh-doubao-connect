@@ -27,7 +27,7 @@
  * `doubao-auth.ts`, which seals them with DPAPI before anything touches disk.
  * Nothing here logs a value.
  *
- * @module dsh-connect-doubao/auth-browser
+ * @module dsh-doubao-connect/auth-browser
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -41,7 +41,7 @@ const DOUBAO_DOMAIN = /(^|\.)(doubao|bytedance|zijieapi)\.com$/i
 
 /** Where the dedicated Chromium profile lives. Persisted on purpose. */
 export function browserProfileDir(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-profile')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-profile')
 }
 
 const DEFAULT_DEBUG_PORT = 9333
@@ -502,7 +502,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
  * browser that owns the cookies. These four fields are exactly what the
  * risk-control layer compares: the user agent, the page that issued the call,
  * its client hints, and the full non-secret query (aid / device ids / platform).
- * Persisting them in `~/.dsh/doubao-browser-fingerprint.json` lets the direct
+ * Persisting them in `~/.dsh/dsh-doubao-connect-browser-fingerprint.json` lets the direct
  * path present ONE consistent identity instead of a desktop shell wearing web
  * cookies.
  */
@@ -594,7 +594,7 @@ export function fingerprintFromRequest(
 
 /** Where the captured identity lives. The upstream client reads this file. */
 export function browserFingerprintPath(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-fingerprint.json')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-fingerprint.json')
 }
 
 /** Persist the fingerprint where the upstream client reads it. No credentials. */

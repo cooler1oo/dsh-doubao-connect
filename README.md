@@ -1,15 +1,15 @@
 # DSH Connect Doubao
 
-> 把**豆包（Doubao）账号**接入 DeepSeek Harness：**对话模型**与
+> 把**豆包（Doubao Connect）账号**接入 DeepSeek Harness：**对话模型**与
 > **「工作任务」模型**（2.1 Lite / 2.1 Pro / 自动，走会员付费额度）、**Seedream 生图**，
 > 外加一块**只读**额度看板（可用额度汇总 / 套餐积分 / 活动赠送额度，含重置与到期倒计时）。
 > 登录方式只有一种：**浏览器扫码登录一次**。仅 Windows x64 —— 会话用 Windows DPAPI 密封在本机。
 
-[![npm version](https://img.shields.io/npm/v/dsh-connect-doubao.svg)](https://www.npmjs.com/package/dsh-connect-doubao)
-[![license](https://img.shields.io/npm/l/dsh-connect-doubao.svg)](./LICENSE)
+[![npm version](https://img.shields.io/npm/v/dsh-doubao-connect.svg)](https://www.npmjs.com/package/dsh-doubao-connect)
+[![license](https://img.shields.io/npm/l/dsh-doubao-connect.svg)](./LICENSE)
 [![dshfind](https://img.shields.io/badge/dshmarket-dshfind-blueviolet)](https://dshfind.dev)
 
-![豆包卡片：额度面板与模型清单](docs/assets/dsh-connect-doubao-quota-card.png)
+![豆包卡片：额度面板与模型清单](docs/assets/dsh-doubao-connect-quota-card.png)
 
 ---
 
@@ -19,11 +19,11 @@
 
 点卡片里的「重新登录」，插件拉起一个独立的 Chromium 窗口打开豆包登录页；你扫码（或手机号
 验证）之后它通过 CDP 取回会话 cookie，并用 Windows DPAPI 密封到
-`%USERPROFILE%\.dsh\doubao-credentials-browser.dpapi`。整个流程只在登录那一刻需要人，
+`%USERPROFILE%\.dsh\dsh-doubao-connect-credentials-browser.dpapi`。整个流程只在登录那一刻需要人，
 之后都是纯 HTTP 调用。
 
 同一个浏览器窗口还会顺手记录**网页请求身份**（`User-Agent` / `Referer` / `sec-ch-ua` / `aid` /
-`device_id` …），写到 `%USERPROFILE%\.dsh\doubao-browser-fingerprint.json`。这样插件发出的请求
+`device_id` …），写到 `%USERPROFILE%\.dsh\dsh-doubao-connect-browser-fingerprint.json`。这样插件发出的请求
 和网页自己发出的**是同一套身份**，不会出现「网页 cookie + 桌面端伪装」的错配——那正是触发
 `710022004` 风控的典型原因。**新用户扫码即完成，无需任何额外步骤。**
 
@@ -46,7 +46,7 @@
   选中即自动切到任务模式的完整请求形态。
 - **生图（Seedream 5.5）** —— 模型选择器里选「豆包 生图」，回复即以 Markdown 图片返回真实生成图，可直接下载落盘。2026-11-02 实测端到端通过。
 - **推理强度三档** —— 低 / 中 / 高，对应上游 `reasoning_effort` 实测值 **3 / 4 / 5**。
-- **深度思考默认开启** —— 不再需要额外开关：非「工作任务」模型每轮发 `need_deep_think: 3`，任务模型沿用抓包到的真实形态 `10001`。`DSH_DOUBAO_DEEP_THINK=0` 可关掉。
+- **深度思考默认开启** —— 不再需要额外开关：非「工作任务」模型每轮发 `need_deep_think: 3`，任务模型沿用抓包到的真实形态 `10001`。`DSH_DOUBAO_CONNECT_DEEP_THINK=0` 可关掉。
 - **只读额度面板** —— 顶部汇总「可用额度」，下面依次是**套餐积分**（豆包 2026-11 改版后的唯一主额度，`window_type: 4`）与**活动赠送额度**，各带**重置/到期倒计时**；设置面板里手动刷新 + 30 秒自动刷新。
   > 旧的「5 小时限额 / 周额度」两条滚动窗口已被豆包下线：现在接口不再返回它们，卡片也不再画空行；若某个套餐仍返回这两种窗口，依旧照旧显示。
 - **模型勾选清单** —— 勾选的条目会出现在 DSH 的模型选择器中，请求时按 `model_item_key` 指定模型。
@@ -77,11 +77,11 @@
   2.1 Pro / 2.1 Turbo（`即将下线`）/ 自动，角标与桌面包一致，计数显示 `已启用 6 ↑`。
   > 这张截图来自 **0.4.0**：当时工作任务模型只被渲染出来、还没接通，徽章取客户端原名。
   > 0.4.1 起它们带 `工作任务` 徽章并且真的能对话，截图尚未重拍。
-- ✅ **模型选择器里出现「豆包（Doubao）」分组** —— 六个条目逐一列出。
+- ✅ **模型选择器里出现「豆包（Doubao Connect）」分组** —— 六个条目逐一列出。
   这是 **provider 注册成功 + catalog 生效** 的端到端证据。
 - ✅ **勾选交互可用** —— 每行一个勾选框，配 `刷新` / `全选` / `全不选` / `保存` 四个按钮。
 
-![模型选择器中的豆包条目](docs/assets/dsh-connect-doubao-settings-section.png)
+![模型选择器中的豆包条目](docs/assets/dsh-doubao-connect-settings-section.png)
 
 ### 代码级 / 抓包级证据（非截图）
 
@@ -138,7 +138,7 @@
 
 **深度思考开关默认打开**（2026-11-07 起）：非「工作任务」模型每轮发 `need_deep_think: 3` 与
 `ext.use_deep_think: "3"`；「工作任务」模型（2.1 Lite / Pro / 自动）沿用官方客户端抓到的真实
-形态 `10001`。设 `DSH_DOUBAO_DEEP_THINK=0` 可恢复成不思考的普通回合。**档位始终只由
+形态 `10001`。设 `DSH_DOUBAO_CONNECT_DEEP_THINK=0` 可恢复成不思考的普通回合。**档位始终只由
 `reasoning_effort` 携带，与开关是两个独立的轴。**
 
 「豆包 快速」**不参与思考**：深度思考全开、档位拉到高，它的回复仍是 `thinking: false`，流里也没有
@@ -233,11 +233,11 @@ DSH (pi-ai provider)
 ```
 
 1. **凭据**：只来自浏览器扫码 —— 一次 CDP `Storage.getCookies`，立刻用 Windows DPAPI
-   密封到 `~/.dsh/doubao-credentials-browser.dpapi`；读出的值只进请求头，**从不**写日志、
+   密封到 `~/.dsh/dsh-doubao-connect-credentials-browser.dpapi`；读出的值只进请求头，**从不**写日志、
    命令行、环境变量或其它文件。
 2. **provider**：把 pi-ai 的 OpenAI 形状请求翻译成豆包方言（`bot_id` + `reasoning_effort`）。
 3. **流式**：上游的三行帧被解析成 pi-ai 的事件流，工具调用 / 压缩 / 权限仍由 Harness 掌控。
-4. **只读路由**：`/plugins/dsh-connect-doubao/quota` 与 `/catalog` 提供额度与目录，
+4. **只读路由**：`/plugins/dsh-doubao-connect/quota` 与 `/catalog` 提供额度与目录，
    按**显式允许清单**构造响应，不透传上游任何字段，并拒绝非 loopback 来源。
 
 ---
@@ -248,14 +248,14 @@ DSH (pi-ai provider)
 
 ```bash
 # ① 通过 DSH CLI（推荐）
-dsh plugin --profile desktop add dsh-connect-doubao
+dsh plugin --profile desktop add dsh-doubao-connect
 
 # ② npm 直装
-npm install -g dsh-connect-doubao
-dsh plugin --profile desktop add dsh-connect-doubao
+npm install -g dsh-doubao-connect
+dsh plugin --profile desktop add dsh-doubao-connect
 
 # ③ 本地开发（不发布，直接挂源码目录）
-dsh plugin --profile desktop add "E:\path\to\dsh-connect-doubao"
+dsh plugin --profile desktop add "E:\path\to\dsh-doubao-connect"
 ```
 
 > 方式 ③ 会写成 `link:` 依赖，改完源码 `npm run build` 即可，**不需要重装**。
@@ -283,11 +283,11 @@ dsh plugin --profile desktop add "E:\path\to\dsh-connect-doubao"
 
 **登录态**只有一个来源（`src/doubao-auth.ts` + `src/doubao-auth-browser.ts`）：
 
-1. 卡片点「重新登录」→ 拉一个独立的 Chromium 用户目录（`~/.dsh/doubao-browser-profile`），
+1. 卡片点「重新登录」→ 拉一个独立的 Chromium 用户目录（`~/.dsh/dsh-doubao-connect-browser-profile`），
    打开 `https://www.doubao.com/chat/`；
 2. 扫码（或手机号验证）完成 → 通过 CDP `Storage.getCookies` 一次取回全部 cookie；
 3. 只保留豆包/Bytedance 域下、且 9 个必需会话 cookie 齐备的那份，用 Windows DPAPI
-   密封到 `%USERPROFILE%\.dsh\doubao-credentials-browser.dpapi`（当前用户作用域，别的账户和
+   密封到 `%USERPROFILE%\.dsh\dsh-doubao-connect-credentials-browser.dpapi`（当前用户作用域，别的账户和
    别的机器解不开）；
 4. 之后所有请求只读这个密封文件，进程内缓存 10 分钟。
 
@@ -297,7 +297,7 @@ dsh plugin --profile desktop add "E:\path\to\dsh-connect-doubao"
 浏览器扫码没有这个死结：cookie 是当场抓到的，密封的也是刚抓到的，不存在更旧的副本可用。
 
 **数据目录（与登录无关）。** `listDoubaoProfiles`（`src/doubao-profile.ts`）按代价从低到高：
-配置文件里的 `profileDir` / 环境变量 `DSH_DOUBAO_PROFILE` → AppData 候选 → 运行中客户端的
+配置文件里的 `profileDir` / 环境变量 `DSH_DOUBAO_CONNECT_PROFILE` → AppData 候选 → 运行中客户端的
 `--user-data-dir` → 限时扫盘。它现在只用于模型清单的客户端缓存与「工作任务」模式的本地工作区；
 命中不到时工作区退回临时目录，仍然可以对话。
 
@@ -307,20 +307,20 @@ dsh plugin --profile desktop add "E:\path\to\dsh-connect-doubao"
 
 ```bash
 # 体检整条链路（不消耗推理额度）
-dsh-connect-doubao-doctor
-dsh-connect-doubao-doctor --json
+dsh-doubao-connect-doctor
+dsh-doubao-connect-doctor --json
 
 # 网页身份：登录时已自动记录；从旧版本升级上来补一次（一次性，不发消息不耗额度）
-dsh-connect-doubao-doctor --fingerprint
+dsh-doubao-connect-doctor --fingerprint
 
 # 风控恢复
-dsh-connect-doubao-doctor --verify     # 打开官方页面，人工过滑块/扫码
-dsh-connect-doubao-doctor --resume     # 人工验证完成后解除本地冷却
-dsh-connect-doubao-doctor --relay on   # 可选：对话改走真实浏览器（任务模式/生图仍走直连）
+dsh-doubao-connect-doctor --verify     # 打开官方页面，人工过滑块/扫码
+dsh-doubao-connect-doctor --resume     # 人工验证完成后解除本地冷却
+dsh-doubao-connect-doctor --relay on   # 可选：对话改走真实浏览器（任务模式/生图仍走直连）
 
 # 冒烟探针（会消耗一次推理额度）
-dsh-connect-doubao-probe --prompt "hi"
-dsh-connect-doubao-probe --prompt "hi" --model 5 --thinking high --json
+dsh-doubao-connect-probe --prompt "hi"
+dsh-doubao-connect-probe --prompt "hi" --model 5 --thinking high --json
 ```
 
 `probe` 的完整参数：
@@ -368,7 +368,7 @@ npm run check       # 以上全部
 4. **仅 Windows。** 会话密封依赖 DPAPI（macOS / Linux 不支持）。
    豆包客户端**不需要**安装：登录态只来自浏览器扫码。数据目录只在两处还会被读到 ——
    模型清单缓存与「工作任务」模式的本地工作区 —— 自动探测几层（配置文件里的 `profileDir`、
-   环境变量 `DSH_DOUBAO_PROFILE`、AppData 候选、运行中客户端的 `--user-data-dir`、限时扫盘）；
+   环境变量 `DSH_DOUBAO_CONNECT_PROFILE`、AppData 候选、运行中客户端的 `--user-data-dir`、限时扫盘）；
    全落空时工作区退回临时目录，**不再影响登录**。
 5. **风控滑块无法自动处理。** 触发后需在弹出的登录窗口里手动完成验证，再点一次「重新登录」。
 6. **图片输入未提供。** 本 provider 只发送文本块，不转发图片。
@@ -385,11 +385,11 @@ npm run check       # 以上全部
    所以 0.4.1 能提供的是**「工作任务模式 + 该 key」这一整组请求形态**（实测能出答案），
    而不是「服务端一定会用 Pro 而不是 Lite 来算」。要更强的模型，仍建议在豆包客户端里确认。
 10. **本插件的设置不走宿主 settings，存在自己的 JSON 文件里。**
-    `~/.dsh/dsh-connect-doubao.settings.json`，由插件自己写入（先写临时文件再原子重命名），
+    `~/.dsh/dsh-doubao-connect.settings.json`，由插件自己写入（先写临时文件再原子重命名），
     读取也不依赖任何宿主服务在线。原因是宿主这条路对本插件**完全关闭**：它的 fiber 永远停在
     `state 1`（LOADING，和 `hmr`、`credentials` 一样），因此 `entry.fiber.runtime.Config`
     从不挂载 → 宿主 `describe()` 直接过滤掉这个命名空间 → 任何写入都以
-    `No configurable plugin entry "dsh-connect-doubao"` 失败。
+    `No configurable plugin entry "dsh-doubao-connect"` 失败。
     **历史上这个插件的设置一次都没能落盘过**（包括手工改的），所以卡片会出现「点了没反应 /
     `host did not persist the value` / 保存成功但刷新后回退」三种症状。
     schema 里仍然保留 `asVolatile()`：那是宿主侧的正当声明，一旦上游修好 fiber 生命周期，
@@ -402,7 +402,7 @@ npm run check       # 以上全部
 
 本项目仅供**个人学习与研究**使用。
 
-- 使用本插件即表示你同意遵守**豆包（Doubao）的服务条款**；
+- 使用本插件即表示你同意遵守**豆包（Doubao Connect）的服务条款**；
 - 使用风险自负，**本项目作者不对任何账号封禁、额度损失或数据后果承担责任**；
 - 本项目与**字节跳动（ByteDance）**、**DeepSeek**、**DeepSeek Harness** 官方**无任何关联或背书**；
 - 请勿用于商业用途或任何超出个人学习范围的场景。

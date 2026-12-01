@@ -11,7 +11,7 @@
  * `ConfigEditor.entries()` keeps the row, `describe()` filters it out, and
  * `mutate()` fails with
  *
- *   No configurable plugin entry "dsh-connect-doubao"
+ *   No configurable plugin entry "dsh-doubao-connect"
  *
  * which the card surfaced as `保存失败：namespace … missing from describe()`.
  * The observable consequence is that EVERY settings write for this plugin has
@@ -27,7 +27,7 @@
  * file is the only place a write can land. A host config that disagrees is
  * ignored on purpose — trusting it would resurrect the silent-revert bug.
  *
- * @module dsh-connect-doubao/store
+ * @module dsh-doubao-connect/store
  */
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs'
 import { mkdirSync } from 'node:fs'
@@ -44,7 +44,7 @@ import {
 
 /** Absolute path of the settings file. Mirrors where the credential cache lives. */
 export function settingsFilePath(): string {
-  return join(homedir(), '.dsh', 'dsh-connect-doubao.settings.json')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect.settings.json')
 }
 
 /** The subset of a config blob this plugin can persist. */

@@ -10,7 +10,7 @@
 // 必须按 varint 读长度再切片，不能靠"跳过控制字节"猜。
 import { readFileSync, readdirSync } from 'node:fs'
 
-const DB = process.env.DSH_DOUBAO_CACHE_DIR ||
+const DB = process.env.DSH_DOUBAO_CONNECT_CACHE_DIR ||
   process.env.LOCALAPPDATA + '/Doubao/User Data/Default/IndexedDB/chrome_doubao-launcher_0.indexeddb.leveldb'
 
 /** 读 LEB128 varint，返回 [值, 下一个字节的位置]。 */

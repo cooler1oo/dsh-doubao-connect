@@ -46,7 +46,7 @@ check('仓库至少有一个 commit', () => {
 })
 
 // --- 2. screenshots ----------------------------------------------------------
-for (const rel of ['docs/assets/dsh-connect-doubao-quota-card.png', 'docs/assets/dsh-connect-doubao-settings-section.png']) {
+for (const rel of ['docs/assets/dsh-doubao-connect-quota-card.png', 'docs/assets/dsh-doubao-connect-settings-section.png']) {
   check(`截图在位：${rel}`, () => {
     const p = join(ROOT, rel)
     assert(existsSync(p), `缺少 ${rel}`)
@@ -88,8 +88,8 @@ function gitHasHead() {
 }
 
 const SCREENSHOT_FILES = [
-  'docs/assets/dsh-connect-doubao-quota-card.png',
-  'docs/assets/dsh-connect-doubao-settings-section.png',
+  'docs/assets/dsh-doubao-connect-quota-card.png',
+  'docs/assets/dsh-doubao-connect-settings-section.png',
 ]
 
 check('截图已进版本库（市场页要有图）', () => {
@@ -204,7 +204,7 @@ check('投稿 YAML 通过全部规则校验', () => {
 const failed = results.filter(r => !r.pass)
 const width = Math.max(...results.map(r => r.name.length))
 console.log('='.repeat(width + 34))
-console.log('发布前检查 · dsh-connect-doubao')
+console.log('发布前检查 · dsh-doubao-connect')
 console.log('='.repeat(width + 34))
 for (const r of results) {
   console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name.padEnd(width)}  ${r.detail}`)

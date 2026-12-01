@@ -38,11 +38,11 @@ let directory = ''
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'doubao-rescue-'))
-  process.env.DSH_DOUBAO_RISK_STATE_PATH = join(directory, 'circuit.json')
-  process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '0'
-  process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
-  delete process.env.DSH_DOUBAO_TASK
-  delete process.env.DSH_DOUBAO_BROWSER_RELAY
+  process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH = join(directory, 'circuit.json')
+  process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS = '0'
+  process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS = '0'
+  delete process.env.DSH_DOUBAO_CONNECT_TASK
+  delete process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY
   relay.available = true
   relay.calls = 0
 })
@@ -50,7 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   rmSync(directory, { recursive: true, force: true })
-  for (const key of ['DSH_DOUBAO_RISK_STATE_PATH', 'DSH_DOUBAO_RISK_COOLDOWN_MS', 'DSH_DOUBAO_MIN_INTERVAL_MS', 'DSH_DOUBAO_TASK', 'DSH_DOUBAO_BROWSER_RELAY']) delete process.env[key]
+  for (const key of ['DSH_DOUBAO_CONNECT_RISK_STATE_PATH', 'DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS', 'DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS', 'DSH_DOUBAO_CONNECT_TASK', 'DSH_DOUBAO_CONNECT_BROWSER_RELAY']) delete process.env[key]
 })
 
 function challenge(): Response {

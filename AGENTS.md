@@ -1,6 +1,6 @@
 # AGENTS.md — dsh-doubao-connect
 
-以 `Wahwayhale/dsh-connect-doubao` 0.8.3 为基线的隔离硬分叉。阶段一修复 pi-ai 1.3.0 兼容让单账号豆包可用；阶段二做多账号池化。
+以 `Wahwayhale/dsh-doubao-connect` 0.8.3 为基线的隔离硬分叉。阶段一修复 pi-ai 1.3.0 兼容让单账号豆包可用；阶段二做多账号池化。
 
 ## 协作风格
 

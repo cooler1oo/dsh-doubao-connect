@@ -36,7 +36,7 @@ beforeAll(() => {
   process.env.USERPROFILE = home
   process.env.HOME = home
   mkdirSync(join(home, '.dsh'), { recursive: true })
-  writeFileSync(join(home, '.dsh', 'doubao-browser-fingerprint.json'), JSON.stringify({
+  writeFileSync(join(home, '.dsh', 'dsh-doubao-connect-browser-fingerprint.json'), JSON.stringify({
     userAgent: 'Mozilla/5.0 Chrome/157 TestAgent',
     referer: 'https://www.doubao.com/chat/',
     secChUa: '"Chromium";v="157"',

@@ -42,7 +42,7 @@ let shims: Array<{ close: () => Promise<void> }> = []
 
 afterEach(async () => {
   vi.unstubAllGlobals()
-  delete process.env.DSH_DOUBAO_DEEP_THINK
+  delete process.env.DSH_DOUBAO_CONNECT_DEEP_THINK
   for (const shim of shims.splice(0)) {
     await shim.close()
   }
