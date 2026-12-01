@@ -122,6 +122,48 @@ const turn = (...messages: Array<{ role: string; content: string }>) => ({
   messages,
 })
 
+describe('a title-generation request is isolated from the main conversation', () => {
+  it('runs standalone and is not remembered, so the next real turn still continues its own thread', async () => {
+    const bodies = stubUpstream((call) => answer(`conv-${call}`))
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+    await shim.baseUrl()
+    const { adapter } = createDoubaoAdapter({ shim })
+
+    const drive = async (
+      messages: Array<{ role: string; content: Array<{ type: 'text'; text: string }> }>,
+      purpose?: string,
+    ) => {
+      for await (const _chunk of adapter.stream({
+        provider: DOUBAO_PROVIDER,
+        model: '3',
+        sessionId: 'host-title-session',
+        ...(purpose === undefined ? {} : { purpose }),
+        messages,
+      } as any)) { /* drain */ }
+    }
+
+    const first = [{ role: 'user', content: [{ type: 'text', text: '第一轮问题' }] }]
+    await drive(first)
+    // The host generates a title between the user's two turns, on the SAME session.
+    await drive(
+      [{ role: 'user', content: [{ type: 'text', text: 'Create a concise title for an AI coding-assistant session…' }] }],
+      'session-title',
+    )
+    await drive([
+      ...first,
+      { role: 'user', content: [{ type: 'text', text: '第二轮问题' }] },
+      { role: 'user', content: [{ type: 'text', text: '继续追问' }] },
+    ])
+
+    // Standalone: the title turn must not continue conv-1…
+    expect(bodies[1]?.client_meta?.conversation_id).toBe('')
+    // …and must not become the thread the next turn continues.
+    expect(bodies[2]?.client_meta?.conversation_id).toBe('conv-1')
+    expect(shim.stats().sessions).toHaveLength(1)
+  })
+})
+
 describe('the adapter forwards the host session id to the shim', () => {
   it('keeps one conversation for a session whose transcript was rewritten', async () => {
     const bodies = stubUpstream((call) => answer(`conv-adapter-${call}`))

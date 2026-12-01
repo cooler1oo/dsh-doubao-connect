@@ -37,7 +37,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   ConversationStore,
+  PURPOSE_HEADER,
   SESSION_HEADER,
+  TITLE_PURPOSE,
   continuationDelta,
   isContinuation,
   sessionKeyOf,
@@ -1236,7 +1238,16 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       const hostSessionId = typeof req.headers[SESSION_HEADER] === 'string'
         ? (req.headers[SESSION_HEADER] as string)
         : undefined
-      const sessionKey = sessionKeyOf(parsed.messages, hostSessionId)
+      // The host's title provider reuses the main session id, so a key here would
+      // continue (and then be continued by) the user's real thread — the title
+      // prompt would end up inside their conversation. No key = standalone turn
+      // that is never remembered. Other purposes are left alone.
+      const purpose = typeof req.headers[PURPOSE_HEADER] === 'string'
+        ? (req.headers[PURPOSE_HEADER] as string)
+        : undefined
+      const sessionKey = purpose === TITLE_PURPOSE
+        ? undefined
+        : sessionKeyOf(parsed.messages, hostSessionId)
       const known = sessions.get(sessionKey)
       // Image turns run standalone under `imageGen`; reusing a prior text or task
       // conversationId carries old mode/refusal context and causes text replies.
