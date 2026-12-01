@@ -190,6 +190,8 @@ export interface DoubaoModelEntry {
   /** Billing-multiplier / campaign tag from the client menu, else null. */
   rate: DoubaoRateTag | null
   reasoningLevels: DoubaoReasoningLevelEntry[]
+  /** Shipped after this plugin release: not in the picker until ticked here. */
+  isNew: boolean
 }
 
 /** The catalog payload the checklist reads. */

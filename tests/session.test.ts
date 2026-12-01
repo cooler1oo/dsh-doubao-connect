@@ -116,6 +116,29 @@ describe('sessionKeyOf', () => {
   })
 })
 
+describe('sessionKeyOf fed a host session id', () => {
+  it('is the host session that decides, not the opening message', () => {
+    // One DSH session re-sends a growing transcript, but even a rewritten
+    // opening is still the same Doubao thread once the host says so.
+    expect(sessionKeyOf([first], 'sess-1')).toBe(sessionKeyOf([{ role: 'user', content: '另一个开头' }], 'sess-1'))
+    expect(sessionKeyOf(undefined, 'sess-1')).toBe(sessionKeyOf([first], 'sess-1'))
+  })
+
+  it('keeps two host sessions apart even when they open identically', () => {
+    expect(sessionKeyOf([first], 'sess-1')).not.toBe(sessionKeyOf([first], 'sess-2'))
+  })
+
+  it('never surfaces the raw id', () => {
+    expect(sessionKeyOf([first], 'sess-1')).not.toContain('sess-1')
+    expect(sessionKeyOf([first], 'a'.repeat(64))).not.toContain('aaaa')
+  })
+
+  it('falls back to the opening-message hash when the host sent no id', () => {
+    expect(sessionKeyOf([first], undefined)).toBe(sessionKeyOf([first]))
+    expect(sessionKeyOf([first], '')).toBe(sessionKeyOf([first]))
+  })
+})
+
 describe('isContinuation', () => {
   it('continues when the transcript grew', () => {
     const messages = [first, { role: 'assistant', content: '回答' }, { role: 'user', content: '追问' }]

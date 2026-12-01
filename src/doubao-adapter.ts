@@ -27,6 +27,7 @@ import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { piAiRuntimeInfo } from './pi-ai-runtime.ts'
 import type { PiAiGeneration } from './pi-ai-runtime.ts'
 import type { DoubaoShim } from './doubao-shim.ts'
+import { PURPOSE_HEADER, SESSION_HEADER } from './doubao-session.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
@@ -202,44 +203,42 @@ const REQUEST_IMAGE_BUDGETS = {
  * Thinking level map for an entry.
  *
  * The map is a TRANSLATION, not a passthrough: pi-ai spells levels OpenAI's way
- * (`minimal`, `low`, `medium`, `high`) while Doubao publishes only 低 / 中 / 高.
+ * (`low`, `medium`, `high`) while Doubao publishes 低 / 中 / 高 / 极高 / 最高.
  * Doubao's own ids are sent as the values so the shim can hand them straight to
  * `streamChat` without a second lookup — see `toDoubaoLevel` in the shim.
  *
- * Doubao has no "off": the weakest published level is 低, so `off` maps to it
- * rather than to nothing. A model that declares no reasoning pins every level,
- * so the picker cannot request thinking from a route that will not honour it.
+ * Declared rungs only: the picker must offer exactly what the model's menu
+ * offers. Clamping an out-of-range index onto the last rung is what made a
+ * 3-rung model show six options, three of them pointing at the same upstream
+ * value. A rung the model does not declare is `null` (pi-ai's "not offered"),
+ * never a neighbour's ordinal. `minimal` and `off` are not mapped either —
+ * Doubao has no such rungs and pinning them to the weakest one advertised a
+ * setting the model does not have.
  */
 function thinkingLevelMap(info: DoubaoModelInfo): Record<string, string | null> {
-  const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+  const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
   if (!info.reasoning) {
-    return Object.fromEntries([...levels, 'off'].map((level) => [level, null]))
+    return Object.fromEntries(levels.map((level) => [level, null]))
   }
-  // pi-ai only offers a level whose map entry is a string, and `xhigh`/`max` are
-  // offered ONLY when mapped — that pair is how an unsupported rung disappears
-  // from the picker instead of being silently clamped.
-  //
   // The rungs are the MODEL's own, from the client menu: GLM publishes 低/高/最高
-  // (3/5/7) and would answer 中 with whatever it likes, so a shared ladder either
-  // offers levels a model cannot honour or hides ones it can. `minimal` and `off`
-  // collapse onto the model's weakest rung, because Doubao has no "off".
+  // (3/5/7) and would answer 中 with whatever it likes. The nth declared rung
+  // carries the nth pi-ai level, in the menu's order — positional, so the
+  // ordinal sent upstream stays exactly the one the catalog gave.
   const rungs = ladderOf(info)
-  const weakest = levelIdOf(rungs[0]!)
   const pick = (index: number): string | null => {
-    const rung = rungs[Math.min(index, rungs.length - 1)]
-    return rung === undefined ? weakest : levelIdOf(rung)
+    const rung = rungs[index]
+    return rung === undefined ? null : levelIdOf(rung)
   }
   return {
-    minimal: weakest,
+    // Explicit null, not an omitted key: pi-ai reads a MISSING key as "supported"
+    // for every level except xhigh/max, so only null hides an undeclared rung.
+    off: null,
+    minimal: null,
     low: pick(0),
-    medium: rungs.length >= 2 ? pick(1) : null,
-    high: pick(rungs.length - 1),
-    // Only declared when the model actually has the top rungs; pi-ai reads a
-    // `null` as "not offered" and an absent key as "not offered" too, so
-    // omitting them is what keeps a 3-rung model a 3-rung model.
-    ...(rungs.length >= 4 ? { xhigh: pick(3) } : { xhigh: null }),
-    ...(rungs.length >= 5 ? { max: pick(4) } : { max: null }),
-    off: weakest,
+    medium: pick(1),
+    high: pick(2),
+    xhigh: pick(3),
+    max: pick(4),
   }
 }
 
@@ -433,6 +432,16 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
 
   const adapter = new PiAiAdapter({
     profiles: () => profiles,
+    // The Harness stamps each call with the session it belongs to; forwarding it
+    // lets the shim keep one Doubao conversation per session instead of guessing
+    // from the transcript's opening. Loopback-only: the shim never forwards it.
+    prepareHeaders: (request, headers) => {
+      if (request.sessionId !== undefined) headers.set(SESSION_HEADER, String(request.sessionId))
+      // The host also says WHY it is calling: the title provider reuses the
+      // session id, so the shim must know not to continue that thread.
+      if (request.purpose !== undefined) headers.set(PURPOSE_HEADER, String(request.purpose))
+      return headers
+    },
     auth: INERT_AUTH,
     // The shim's per-process shared secret becomes the OpenAI apiKey, which
     // pi-ai sends as `Authorization: Bearer`. The shim validates it and never
