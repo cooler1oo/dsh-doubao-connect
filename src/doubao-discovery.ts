@@ -498,10 +498,6 @@ export function discoverModels(now = Date.now()): DoubaoModelInfo[] | undefined 
         // actually think is a measurement, not a menu property.
         reasoning: supportsReasoning(entry.key),
         ...(taskMode ? { taskMode: true } : {}),
-        // Inherited from the static catalog only: the client menu says nothing
-        // about which entries read images, and guessing would put a capability
-        // claim on a model nobody measured.
-        ...(staticMatch?.image === true ? { image: true } : {}),
         // Both come from the menu, and both are per-model: the multiplier the app
         // shows beside the name, and the ladder it offers for THIS model.
         ...(entry.rate !== undefined ? { rate: entry.rate } : {}),

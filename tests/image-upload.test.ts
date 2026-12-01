@@ -219,20 +219,20 @@ describe('ImageX signature shape', () => {
 })
 
 describe('image input capability', () => {
-  it('only chat models that read images declare image; the generation alias and task models do not', () => {
+  it('every catalogued entry declares image input, because every one was measured reading a picture', () => {
+    // MEASURED 2026-12-01 on the live account: all 19 selectable entries answered
+    // the colour of a solid-colour PNG, and the same question without an
+    // attachment answered 「你还没有上传图片哦。」. Anything declared text-only
+    // hides the attachment affordance from a model that would have read it.
     const inputOf = (id: string): readonly string[] => {
       const info = DOUBAO_MODELS.find((m) => m.id === id)
       if (info === undefined) throw new Error('missing model ' + id)
       return toPiModel(info, 'http://127.0.0.1:1/v1', DOUBAO_PROVIDER).input as readonly string[]
     }
-    expect(inputOf('0')).toEqual(['text', 'image'])
-    expect(inputOf('3')).toEqual(['text', 'image'])
-    // 「工作任务」模型走的是另一条 Agent 通道，未核验读图，不能声明。
-    expect(inputOf('5')).toEqual(['text'])
-    expect(inputOf('seed-lite-7b')).toEqual(['text'])
-    expect(inputOf('9')).toEqual(['text'])
-    // 生图别名是产出图片，不是读入图片。
-    expect(inputOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text'])
+    for (const info of DOUBAO_MODELS) expect(inputOf(info.id)).toEqual(['text', 'image'])
+    // The alias is still catalogue-only: it produces pictures rather than
+    // reading them, and it is not a Doubao model_item_key.
+    expect(inputOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text', 'image'])
   })
 
   it('the discovered catalog row agrees with the picker descriptor', () => {
@@ -243,11 +243,8 @@ describe('image input capability', () => {
       if (row === undefined) throw new Error('missing model ' + id)
       return row.inputModalities
     }
-    expect(modalitiesOf('0')).toEqual(['text', 'image'])
-    expect(modalitiesOf('3')).toEqual(['text', 'image'])
-    expect(modalitiesOf('5')).toEqual(['text'])
-    expect(modalitiesOf('seed-lite-7b')).toEqual(['text'])
-    expect(modalitiesOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text'])
+    for (const info of DOUBAO_MODELS) expect(modalitiesOf(info.id)).toEqual(['text', 'image'])
+    expect(modalitiesOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text', 'image'])
   })
 })
 

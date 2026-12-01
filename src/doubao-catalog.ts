@@ -325,18 +325,6 @@ export interface DoubaoModelInfo {
   /** True when the model runs in 「工作任务」 (`mode_id: "3"`, `agent_mode: 1`) mode. */
   taskMode?: boolean
   /**
-   * Whether this model reads images, i.e. what goes into pi-ai's `input`.
-   *
-   * NOT "the app shows an attachment button": the app shows it for every entry.
-   * This flag is a per-model capability claim, and declaring it on a model that
-   * cannot see the picture would make an uploaded image look silently ignored —
-   * the exact failure this ticket exists to remove. Only the chat-mode entries
-   * carry it; the 「工作任务」 routes go through a different agent channel whose
-   * image handling was never measured, and the image alias PRODUCES pictures
-   * rather than reading them.
-   */
-  image?: boolean
-  /**
    * Billing-multiplier tag exactly as the client menu renders it ("0.65x"), or
    * a campaign label ("限时优惠 0.01x").
    *
@@ -403,8 +391,8 @@ export const DOUBAO_MODELS: readonly DoubaoModelInfo[] = [
   // frames carried no 10040 container, while the same request on 2.1 Pro flipped
   // to `thinking: true`. Declaring `reasoning: false` is therefore what makes the
   // picker honest — it stops offering 低/中/高 on a route that cannot think.
-  { id: '0', name: '豆包 快速', reasoning: false, image: true },
-  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true, image: true },
+  { id: '0', name: '豆包 快速', reasoning: false },
+  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true },
   { id: 'seed-lite-7b', name: '豆包 2.1 Lite', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '9', name: '自动', badge: '工作任务', reasoning: true, taskMode: true },
@@ -500,8 +488,14 @@ export function supportsReasoning(id: string): boolean {
  * (`toPiModel`) must never disagree: declaring `image` in one place and not the
  * other shows an attachment button for a picture the request then drops.
  */
-export function inputModalitiesOf(model: DoubaoModelInfo): ('text' | 'image')[] {
-  return model.image === true ? ['text', 'image'] : ['text']
+export function inputModalitiesOf(_model: DoubaoModelInfo): ('text' | 'image')[] {
+  // MEASURED 2026-12-01 against the live account: all 19 selectable entries —
+  // chat, 「工作任务」, and the 生图 alias alike — answered 「红色 / 绿色 / 蓝色」
+  // for a 64x64 solid-colour PNG, while the same question WITHOUT an attachment
+  // answered 「你还没有上传图片哦。」. Picture reading is therefore not a
+  // per-model capability here, and declaring text-only would hide the
+  // attachment affordance from a model that would have read the picture.
+  return ['text', 'image']
 }
 
 /**
