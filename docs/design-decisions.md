@@ -114,11 +114,14 @@ body: {"uplink_entity":{"entity_type":2,"entity_content":{
 `_tmp_tickets/probe-upload-wire.mjs`（抓 prepare_upload + CommitImageUpload + pre_handle）
 `_tmp_tickets/probe-attach-block.mjs`（抓 completion 的 10052 块）
 
+> 这两个脚本**不在仓库内**，仅是作者本机的抓包留档（`_tmp_tickets/` 从未入库）。换台机器
+> 复现时按上面的四步链路重写即可：每一步的请求形状已在 `src/doubao-upload.ts` 与 D5 里写清。
+
 ## D6 登录 Chrome 加固：只加 `--disable-extensions`
 
 用户口径：**防风控优先，安全加固可做可不做**。
 
-**决策**：`src/doubao-auth-browser.ts:364-371` 与 `:760-766` 两处启动参数各加 `--disable-extensions`（去掉全站注入的迅雷扩展脚本）。**保留**那个 58 MB 的 profile —— 它跨运行携带稳定设备 id，是防风控的有意设计（`:738-744` 注释写明）。
+**决策**：登录浏览器统一走 `src/doubao-auth-browser.ts:57` 的 `loginBrowserArgs`，固定带 `--disable-extensions`（去掉全站注入的迅雷扩展脚本）。**保留**那个 58 MB 的 profile —— 它跨运行携带稳定设备 id，是防风控的有意设计（`:738-744` 注释写明）。
 
 **不做**：不删 profile（会丢设备 id，对风控不利）。
 

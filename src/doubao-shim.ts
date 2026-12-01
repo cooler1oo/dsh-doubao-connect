@@ -51,7 +51,7 @@ import {
   type DoubaoCredentials,
 } from './doubao-auth.ts'
 import { chat, DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure, isRetryableFailure, type ChatRequestOptions, type DoubaoAttachment, type DoubaoErrorKind, type DoubaoImage } from './doubao-upstream.ts'
-import { parseDataUrl, uploadImage } from './doubao-upload.ts'
+import { parseDataUrl, uploadImage, type PendingImage } from './doubao-upload.ts'
 import { fetchQuota, findWindow, millisUntilReset } from './doubao-quota.ts'
 import {
   DOUBAO_IMAGE_MODEL_ID,
@@ -116,6 +116,19 @@ function originIsLoopback(origin: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * One header's value, or undefined.
+ *
+ * node:http types every header as `string | string[]`: a repeated header arrives
+ * as an array, and an array would silently become "a,b" in a template literal —
+ * for the session id that means one DSH session keyed onto a fabricated thread.
+ * A repeated header is therefore treated as absent.
+ */
+function singleHeader(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name]
+  return typeof value === 'string' ? value : undefined
 }
 
 /** Chat-completion POSTs must carry a JSON body type (simple-request CSRF drops here). */
@@ -415,9 +428,9 @@ function markdownSafeUrl(raw: string): string {
  * can upload, and dropping it silently is exactly the bug this exists to fix —
  * so an unreadable image block is reported by the caller, not skipped.
  */
-function collectImages(content: unknown): Array<{ bytes: Buffer; mime: string; name: string }> {
+function collectImages(content: unknown): PendingImage[] {
   if (!Array.isArray(content)) return []
-  const found: Array<{ bytes: Buffer; mime: string; name: string }> = []
+  const found: PendingImage[] = []
   for (const block of content) {
     if (!block || typeof block !== 'object') continue
     const record = block as { type?: string; image_url?: { url?: string } | string }
@@ -432,11 +445,7 @@ function collectImages(content: unknown): Array<{ bytes: Buffer; mime: string; n
         '图片上传失败：无法读取消息里的图片（只支持内联的 data URL 形式），请重新附上图片再发送。',
       )
     }
-    found.push({
-      bytes: parsed.bytes,
-      mime: parsed.mime,
-      name: 'image.' + (parsed.mime === 'image/jpeg' ? 'jpeg' : parsed.mime.slice('image/'.length)),
-    })
+    found.push({ bytes: parsed.bytes, mime: parsed.mime })
   }
   return found
 }
@@ -1270,16 +1279,12 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // The Host names the session on every request; that name, not the
       // transcript's opening, is what keeps one DSH session on one Doubao
       // thread. It stays local: the shim only hashes it into a key.
-      const hostSessionId = typeof req.headers[SESSION_HEADER] === 'string'
-        ? (req.headers[SESSION_HEADER] as string)
-        : undefined
+      const hostSessionId = singleHeader(req, SESSION_HEADER)
       // The host's title provider reuses the main session id, so a key here would
       // continue (and then be continued by) the user's real thread — the title
       // prompt would end up inside their conversation. No key = standalone turn
       // that is never remembered. Other purposes are left alone.
-      const purpose = typeof req.headers[PURPOSE_HEADER] === 'string'
-        ? (req.headers[PURPOSE_HEADER] as string)
-        : undefined
+      const purpose = singleHeader(req, PURPOSE_HEADER)
       const sessionKey = purpose === TITLE_PURPOSE
         ? undefined
         : sessionKeyOf(parsed.messages, hostSessionId)
@@ -1377,18 +1382,9 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // shortcut: 历史里的图片每轮都会重新上传一遍（没有跨轮缓存），一轮里每张图
       // 约 1 次四步链路；upgrade: 长会话带图变慢时，按 md5 做进程内缓存。
       const images = fitted.messages.flatMap((message) => collectImages(message.content))
-      let attachments: DoubaoAttachment[] = []
-      if (images.length > 0) {
-        const uploaded: DoubaoAttachment[] = []
-        try {
-          for (const image of images) {
-            uploaded.push(await uploadImage(image, { credentials, signal }))
-          }
-        } catch (error) {
-          writeFailure(res, error)
-          return
-        }
-        attachments = uploaded
+      const attachments: DoubaoAttachment[] = []
+      for (const image of images) {
+        attachments.push(await uploadImage(image, { credentials, signal }))
       }
 
       const upstreamOptions = {

@@ -36,6 +36,7 @@ import {
   DOUBAO_PROVIDER_DISPLAY_NAME,
   discoverDoubaoModels,
   enabledModelsOf,
+  inputModalitiesOf,
 } from './doubao-catalog.ts'
 import { ENABLED_MODEL_IDS_FIELD, effectiveIds, profileDirOf, toolEmulationOf } from './doubao-config.ts'
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
@@ -325,7 +326,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
           name: model.name,
           contextWindow: DOUBAO_CONTEXT_WINDOW,
           maxTokens: DOUBAO_MAX_TOKENS,
-          inputModalities: ['text' as const],
+          inputModalities: inputModalitiesOf(model),
         }))
       })
     } catch (error: unknown) {

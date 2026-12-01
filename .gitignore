@@ -38,3 +38,6 @@ dsh-doubao-connect-HANDOFF/
 
 # 并行实现用的 worktree，本机临时
 _wt/
+
+# 内部资料 Word 版：二进制，内容与同目录 .md 完全重复。已取消跟踪，文件留在本机。
+docs/*.docx

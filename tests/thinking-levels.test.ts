@@ -30,14 +30,14 @@ const V4_FLASH: DoubaoModelInfo = {
 
 const descriptorOf = (info: DoubaoModelInfo) => toPiModel(info, 'http://127.0.0.1:1/v1', DOUBAO_PROVIDER)
 
-describe('思考档位映射', () => {
-  it('三档模型只给三个选项，五档模型只给五个', () => {
+describe('thinking level mapping', () => {
+  it('a three level model offers three options and a five level model offers five', () => {
     expect(getSupportedThinkingLevels(descriptorOf(MIMO))).toEqual(['low', 'medium', 'high'])
     expect(getSupportedThinkingLevels(descriptorOf(V4_FLASH)))
       .toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   })
 
-  it('上游没声明的档位标为不支持，不夹到最后一档', () => {
+  it('a level upstream never declared is unsupported instead of being clamped to the last one', () => {
     expect(descriptorOf(MIMO).thinkingLevelMap).toEqual({
       off: null,
       minimal: null,
@@ -49,7 +49,7 @@ describe('思考档位映射', () => {
     })
   })
 
-  it('每个选项送到上游的序号就是目录给的原值，且不重复', () => {
+  it('each option sends the ordinal the catalog gave and no ordinal repeats', () => {
     for (const [info, expected] of [
       [MIMO, [3, 4, 5]],
       [V4_FLASH, [3, 4, 5, 6, 7]],

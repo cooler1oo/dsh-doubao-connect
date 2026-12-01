@@ -36,6 +36,7 @@ import {
   DOUBAO_PROVIDER_DISPLAY_NAME,
   DOUBAO_REASONING_LEVELS,
   enabledModelsOf,
+  inputModalitiesOf,
   levelIdOf,
   type DoubaoModelInfo,
 } from './doubao-catalog.ts'
@@ -280,8 +281,9 @@ export function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: st
     provider: providerId,
     baseUrl,
     // pi-ai only emits image blocks for a model whose input lists 'image', so this
-    // flag IS the switch that makes an attached picture travel at all.
-    input: info.image === true ? ['text', 'image'] : ['text'],
+    // value IS the switch that makes an attached picture travel at all — and it is
+    // the same expression the picker's discovery row uses.
+    input: inputModalitiesOf(info),
     cost: NO_COST,
     contextWindow: DOUBAO_CONTEXT_WINDOW,
     maxTokens: DOUBAO_MAX_TOKENS,

@@ -44,25 +44,17 @@ const MIME_EXT: Readonly<Record<string, string>> = {
 }
 
 export interface PendingImage {
-  /** 原始字节，PUT 直传的就是它。 */
+  /** 原始字节，直传对象存储的就是它。 */
   bytes: Buffer
   /** 归一化 MIME，必须在 MIME_EXT 里。 */
   mime: string
-  /** 文件名，写进 pre_handle 与附件块。 */
-  name: string
-}
-
-export interface UploadEndpoints {
-  prepare?: string
-  imagex?: string
-  preHandle?: string
+  /** 文件名，写进 pre_handle 与附件块；省略时由 MIME_EXT 推出（唯一那张表）。 */
+  name?: string
 }
 
 export interface UploadOptions {
   credentials: DoubaoCredentials
   signal?: AbortSignal
-  /** 仅供冒烟脚本改指向，正常路径全用真实端点。 */
-  endpoints?: UploadEndpoints
 }
 
 /** RFC 3986 编码：SigV4 的规范查询串要它替掉 encodeURIComponent 放过的 !'()*。 */
@@ -79,7 +71,7 @@ function hmac(key: string | Buffer, data: string): Buffer {
 }
 
 /** SigV4 要 20261201T100843Z 这个形状，不是 ISO 8601。 */
-export function amzDateNow(now = new Date()): string {
+function amzDateNow(now = new Date()): string {
   return now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 }
 
@@ -161,7 +153,7 @@ function stepFailure(
  * 审核类措辞。图片被上游审核拦下必须报成 content_blocked：报成网络或额度问题
  * 会把用户引去做无用功（换网络、等额度）。
  */
-const MODERATION_PATTERN = /审核|违规|敏感|涉嫌|涉嫌违规|review_state["']?\s*[:=]\s*[2-9]|risk[\s_-]?reject/i
+const MODERATION_PATTERN = /审核|违规|敏感内容|敏感词|涉嫌|review_state["']?\s*[:=]\s*[2-9]|risk[\s_-]?reject/i
 
 async function readJson<T>(name: string, response: Response): Promise<T> {
   const text = await response.text().catch(() => '')
@@ -197,7 +189,7 @@ interface UploadTicket {
 
 /** ① 申请上传凭证。 */
 async function prepareUpload(options: UploadOptions): Promise<UploadTicket> {
-  const url = buildQueryUrl(options.endpoints?.prepare ?? PREPARE_ENDPOINT)
+  const url = buildQueryUrl(PREPARE_ENDPOINT)
   const headers = buildHeaders(options.credentials, {
     'content-type': 'application/json',
     // 抓包里这两个接口都带它；客户端用它声明 JSON 走字符串编码。
@@ -235,7 +227,7 @@ interface AppliedUpload {
   auth: string
   uploadHost: string
   sessionKey: string
-  /** 本次抓包为 null；协议允许下发额外头，非空时必须带进 PUT。 */
+  /** 本次抓包为 null；协议允许下发额外头，非空时必须带进直传请求。 */
   uploadHeader: Record<string, string>
 }
 
@@ -265,7 +257,7 @@ async function applyUpload(image: PendingImage, ticket: UploadTicket, options: U
     sessionToken: ticket.sessionToken,
   })
   const response = await send(
-    imagexUrl(options.endpoints?.imagex ?? IMAGEX_ENDPOINT, query),
+    imagexUrl(IMAGEX_ENDPOINT, query),
     { method: 'GET', headers: signed },
     '申请上传地址',
     options.signal,
@@ -349,7 +341,7 @@ async function commitUpload(ticket: UploadTicket, sessionKey: string, options: U
     body,
   })
   const response = await send(
-    imagexUrl(options.endpoints?.imagex ?? IMAGEX_ENDPOINT, query),
+    imagexUrl(IMAGEX_ENDPOINT, query),
     { method: 'POST', headers: { ...signed, 'content-type': 'application/json' }, body },
     '提交图片',
     options.signal,
@@ -377,7 +369,7 @@ async function commitUpload(ticket: UploadTicket, sessionKey: string, options: U
 
 /** ③ pre_handle：把对象 key 绑到 identifier 上（identifier 是本端生成的 UUID）。 */
 async function preHandle(image: PendingImage, identifier: string, key: string, options: UploadOptions): Promise<void> {
-  const url = buildQueryUrl(options.endpoints?.preHandle ?? PRE_HANDLE_ENDPOINT)
+  const url = buildQueryUrl(PRE_HANDLE_ENDPOINT)
   const headers = buildHeaders(options.credentials, {
     'content-type': 'application/json',
     'agw-js-conv': 'str',
@@ -415,15 +407,18 @@ async function preHandle(image: PendingImage, identifier: string, key: string, o
  *
  * identifier 同时出现在 pre_handle 与附件块里，两边必须一致，所以只在这里生成一次。
  */
-export async function uploadImage(image: PendingImage, options: UploadOptions): Promise<DoubaoAttachment> {
-  if (MIME_EXT[image.mime] === undefined) {
-    throw stepFailure('检查类型', '不支持的图片类型 ' + image.mime + '（只支持 png / jpeg / jpg / webp）')
+export async function uploadImage(pending: PendingImage, options: UploadOptions): Promise<DoubaoAttachment> {
+  const ext = MIME_EXT[pending.mime]
+  if (ext === undefined) {
+    throw stepFailure('检查类型', '不支持的图片类型 ' + pending.mime + '（只支持 png / jpeg / jpg / webp）')
   }
+  const name = pending.name ?? 'image.' + ext
+  const image: PendingImage = { ...pending, name }
   const ticket = await prepareUpload(options)
   const applied = await applyUpload(image, ticket, options)
   await putObject(image, applied, options)
   const committed = await commitUpload(ticket, applied.sessionKey, options)
   const identifier = globalThis.crypto.randomUUID()
   await preHandle(image, identifier, committed.uri, options)
-  return { ...committed, identifier, name: image.name }
+  return { ...committed, identifier, name }
 }

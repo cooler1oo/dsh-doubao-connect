@@ -1,20 +1,22 @@
 /**
  * 图片输入端到端：上传链路 + 附件块 + 能力声明。
  *
- * 这里的期望值全部来自 2026-12-01 的真机抓包
- * （D:/deepseek/project/_tmp_tickets/imagex-wire.md 与 upload-wire-fixture.json），
- * 不是从实现里的常量重算出来的 —— 一个用被测常量推算期望值的测试永远不可能失败。
+ * 这里的期望值全部来自 2026-12-01 的真机抓包，不是从实现里的常量重算出来的 ——
+ * 一个用被测常量推算期望值的测试永远不可能失败。抓包原始记录（imagex-wire.md、
+ * upload-wire-fixture.json）**不在仓库内**，仅为作者本机留档；URL 形状与抓包一致是
+ * 本文件唯一的事实来源，改它等于改协议。
  *
  * 离线跑法：把 fetch 换成假上游，逐条断言请求形状。真机验证靠
  * scripts/smoke-image-upload.mjs（不进 npm test，会消耗真实额度）。
  */
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER } from '../src/doubao-catalog.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/doubao-catalog.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
 import { toPiModel } from '../src/doubao-adapter.ts'
 import { DOUBAO_MODELS } from '../src/doubao-catalog.ts'
 import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
+import { signImageX } from '../src/doubao-upload.ts'
 
 vi.mock('../src/doubao-profile.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/doubao-profile.ts')>()
@@ -190,9 +192,8 @@ async function postChat(shim: DoubaoShim, payload: unknown): Promise<Response> {
   })
 }
 
-describe('ImageX 签名形状', () => {
-  it('签名头照抄抓包：GET 只签 date/security-token，POST 多签请求体哈希', async () => {
-    const { signImageX } = await import('../src/doubao-upload.ts')
+describe('ImageX signature shape', () => {
+  it('copies the captured headers: GET signs date and security token only, POST also signs the body hash', () => {
     const base = {
       path: '/top/v1',
       query: [['Action', 'ApplyImageUpload'], ['ServiceId', 'a9rns2rl98']] as Array<[string, string]>,
@@ -217,8 +218,8 @@ describe('ImageX 签名形状', () => {
   })
 })
 
-describe('图片输入能力声明', () => {
-  it('只有能读图的对话模型声明 image，生图别名与工作任务模型不声明', () => {
+describe('image input capability', () => {
+  it('only chat models that read images declare image; the generation alias and task models do not', () => {
     const inputOf = (id: string): readonly string[] => {
       const info = DOUBAO_MODELS.find((m) => m.id === id)
       if (info === undefined) throw new Error('missing model ' + id)
@@ -233,10 +234,25 @@ describe('图片输入能力声明', () => {
     // 生图别名是产出图片，不是读入图片。
     expect(inputOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text'])
   })
+
+  it('the discovered catalog row agrees with the picker descriptor', () => {
+    // 模型发现（宿主选择器的数据来源）和 pi-ai 描述符必须是同一个说法：
+    // 两处各写一份常量时，选择器会承诺一个请求侧根本不发的 image。
+    const modalitiesOf = (id: string): readonly string[] => {
+      const row = discoverDoubaoModels().find((model) => model.id === id)
+      if (row === undefined) throw new Error('missing model ' + id)
+      return row.inputModalities
+    }
+    expect(modalitiesOf('0')).toEqual(['text', 'image'])
+    expect(modalitiesOf('3')).toEqual(['text', 'image'])
+    expect(modalitiesOf('5')).toEqual(['text'])
+    expect(modalitiesOf('seed-lite-7b')).toEqual(['text'])
+    expect(modalitiesOf(DOUBAO_IMAGE_MODEL_ID)).toEqual(['text'])
+  })
 })
 
-describe('图片输入端到端（四步链路）', () => {
-  it('把消息里的图片走完 上传→预处理→附件块，并把文本块一起发出去', async () => {
+describe('image input end to end (four step chain)', () => {
+  it('uploads, pre-handles and attaches a message image, and sends the text block too', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
     const shim = createDoubaoShim({ resolveCredentials: () => credentials })
@@ -324,7 +340,7 @@ describe('图片输入端到端（四步链路）', () => {
     expect(blocks[1].parent_id).toBe('')
   })
 
-  it('一条消息里的多张图片放进同一个附件块的多个 attachments', async () => {
+  it('several images in one message become multiple attachments of one block', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
     const shim = createDoubaoShim({ resolveCredentials: () => credentials })
@@ -356,7 +372,7 @@ describe('图片输入端到端（四步链路）', () => {
     expect(new Set(ids).size).toBe(2)
   })
 
-  it('纯文本请求的形状不变：没有 10052 块，也不碰上传链路', async () => {
+  it('a text only request keeps its shape: no 10052 block and no upload calls', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
     const shim = createDoubaoShim({ resolveCredentials: () => credentials })
@@ -374,8 +390,8 @@ describe('图片输入端到端（四步链路）', () => {
   })
 })
 
-describe('上传失败不静默丢图', () => {
-  it('CommitImageUpload 返回非 2000 状态时整轮失败，并说明是上传失败', async () => {
+describe('an upload failure never drops the image silently', () => {
+  it('a non 2000 CommitImageUpload fails the turn and names the upload step', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire, {
       commit: () => json({
@@ -405,7 +421,7 @@ describe('上传失败不静默丢图', () => {
     expect(wire.calls.some((c) => c.url.includes('/chat/completion'))).toBe(false)
   })
 
-  it('登录态失效时上传失败算会话问题，不算网络问题', async () => {
+  it('a dead session during upload is a session failure, not a network one', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
     const shim = createDoubaoShim({ resolveCredentials: () => credentials })
@@ -443,7 +459,7 @@ describe('上传失败不静默丢图', () => {
     expect(payload.error.code).not.toBe('RATE_LIMIT')
   })
 
-  it('无法读取的图片块让整轮失败，不会静默当作文本发出去', async () => {
+  it('an unreadable image block fails the turn instead of being sent as text', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
     const shim = createDoubaoShim({ resolveCredentials: () => credentials })
@@ -468,7 +484,7 @@ describe('上传失败不静默丢图', () => {
     expect(wire.calls.some((c) => c.url.includes('/chat/completion'))).toBe(false)
   })
 
-  it('图片被上游审核拒绝时归类为审核问题，不归类为网络或额度', async () => {
+  it('an upstream moderation refusal is content_blocked, not network or quota', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire, {
       commit: () => new Response(
@@ -495,5 +511,37 @@ describe('上传失败不静默丢图', () => {
     const payload = await response.json() as any
     expect(payload.error.code).toBe('CONTENT_BLOCKED')
     expect(response.headers.get('x-should-retry')).toBe('false')
+  })
+
+  it('a 500 whose text merely mentions 敏感 stays a server failure', async () => {
+    const wire: Wire = { calls: [] }
+    stubUpstream(wire, {
+      // 网关嫌参数里有个空值 —— 内部故障，不是「这条内容被拦下」。
+      // 文案里带「敏感」二字，正是旧规则过宽时会误判的那个形状。
+      commit: () => new Response(
+        JSON.stringify({ ResponseMetadata: { Error: { Code: 'InternalError', Message: '网关对空值敏感，拒绝处理' } } }),
+        { status: 500, headers: { 'content-type': 'application/json' } },
+      ),
+    })
+    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    shims.push(shim)
+
+    const response = await postChat(shim, {
+      model: '0',
+      stream: false,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: PNG_DATA_URL } },
+        ],
+      }],
+    })
+
+    const payload = await response.json() as any
+    // 归成 content_blocked 会叫用户「换一种表达」，而真正该做的是重试。
+    expect(payload.error.code).not.toBe('CONTENT_BLOCKED')
+    expect(payload.error.code).toBe('SERVER')
+    expect(response.headers.get('x-should-retry')).toBe('true')
   })
 })
