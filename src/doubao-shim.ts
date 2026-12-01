@@ -1373,6 +1373,9 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // Every image in the transcript is uploaded, not just the newest one: the
       // host resends the whole thread, and a picture from turn 1 is still part of
       // what this turn is asking about.
+      //
+      // shortcut: 历史里的图片每轮都会重新上传一遍（没有跨轮缓存），一轮里每张图
+      // 约 1 次四步链路；upgrade: 长会话带图变慢时，按 md5 做进程内缓存。
       const images = fitted.messages.flatMap((message) => collectImages(message.content))
       let attachments: DoubaoAttachment[] = []
       if (images.length > 0) {
