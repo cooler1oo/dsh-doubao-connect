@@ -35,3 +35,6 @@ awesome-dsh-plugin/
 
 # 项目内部交接文档：随公开仓库发布过，已取消跟踪。文件留在本机，历史里仍可查到。
 dsh-doubao-connect-HANDOFF/
+
+# 并行实现用的 worktree，本机临时
+_wt/
