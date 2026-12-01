@@ -19,11 +19,13 @@
  * @module dsh-connect-doubao/adapter
  */
 import { createProvider } from '@earendil-works/pi-ai'
-import type { Api, AuthContext, CredentialStore, Model, Provider, ProviderStreams } from '@earendil-works/pi-ai'
+import type { Api, AuthContext, Context, CredentialStore, Message, Model, Provider, ProviderStreams } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { piAiRuntimeInfo } from './pi-ai-runtime.ts'
+import type { PiAiGeneration } from './pi-ai-runtime.ts'
 import type { DoubaoShim } from './doubao-shim.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
@@ -39,6 +41,122 @@ import {
 
 /** Provider idle ceiling while one stream read is outstanding. */
 export const DOUBAO_STREAM_IDLE_TIMEOUT_MS = 300_000
+
+/**
+ * Fold a raw context into the normalized transcript shape pi-ai 1.x consumes.
+ *
+ * pi-ai 1.x folds the system prompt and tool declarations into `messages[0]`
+ * and removes the top-level fields. Doing the same here before calling the
+ * provider API prevents the prompt/tools from being silently dropped. The
+ * operation is idempotent: an already-normalized context has no top-level
+ * prompt/tools and is returned unchanged.
+ */
+export function foldModernContext(context: Context): Context {
+  const prompt = context.systemPrompt
+  const tools = context.tools
+  const hasPrompt = prompt !== undefined && prompt !== ''
+  const hasTools = Array.isArray(tools) && tools.length > 0
+  if (!hasPrompt && !hasTools) return context
+  const system = {
+    role: 'system',
+    content: prompt ?? '',
+    ...(hasTools ? { toolsAdded: tools } : {}),
+    timestamp: 0,
+  } as unknown as Message
+  const { systemPrompt: _prompt, tools: _tools, ...rest } = context as Context & {
+    systemPrompt?: string
+    tools?: Context['tools']
+  }
+  return { ...rest, messages: [system, ...context.messages] } as Context
+}
+
+/**
+ * Split a normalized transcript back into the flat 0.85 context shape.
+ *
+ * Legacy pi-ai reads `systemPrompt`/`tools` from the envelope and does not
+ * understand a `system` message inside `messages` (its token estimator
+ * reads `block.name.length` on the string content and throws). The reverse
+ * conversion is also idempotent: a flat context is returned unchanged.
+ */
+export function adaptLegacyPiAiContext(context: Context): Context {
+  if (context === null || typeof context !== 'object') return context
+  if (context.systemPrompt) return context
+  const messages = Array.isArray(context.messages) ? context.messages : undefined
+  if (messages === undefined) return context
+
+  const systemTexts: string[] = []
+  const rest: Message[] = []
+  const toolState = new Map<string, NonNullable<Context['tools']>[number]>()
+  let sawSystemMessage = false
+  for (const message of messages) {
+    const role = (message as { role?: unknown } | null)?.role
+    if (role !== 'system') {
+      rest.push(message)
+      continue
+    }
+    sawSystemMessage = true
+    const content = (message as { content?: unknown }).content
+    if (typeof content === 'string' && content !== '') systemTexts.push(content)
+    const removed = (message as { toolsRemoved?: unknown }).toolsRemoved
+    if (Array.isArray(removed)) {
+      for (const tool of removed) {
+        const name = (tool as { name?: unknown } | null)?.name
+        if (typeof name === 'string') toolState.delete(name)
+      }
+    }
+    const added = (message as { toolsAdded?: unknown }).toolsAdded
+    if (Array.isArray(added)) {
+      for (const tool of added) {
+        const name = (tool as { name?: unknown } | null)?.name
+        if (typeof name === 'string') toolState.set(name, tool as NonNullable<Context['tools']>[number])
+      }
+    }
+  }
+
+  if (!sawSystemMessage) return context
+  const systemPrompt = systemTexts.length > 0 ? systemTexts.join('\n\n') : undefined
+  const tools = [...toolState.values()]
+  return {
+    ...context,
+    ...systemPrompt === undefined ? {} : { systemPrompt },
+    ...tools.length > 0 ? { tools } : {},
+    messages: rest,
+  }
+}
+
+/**
+ * Present an adapted context as the type the provider API currently expects.
+ *
+ * pi-ai 1.x brands its provider-facing `TranscriptContext` with a unique
+ * symbol, so a plain `Context` fails typecheck with TS2345. This single
+ * helper asserts exactly what the brand protects: the call site has already
+ * performed the normalization the brand stands for. Do not import
+ * `normalizeContext` — it does not exist in 0.85 and would be undefined at
+ * runtime on legacy hosts.
+ */
+export function transcript<T>(context: Context): T {
+  return context as unknown as T
+}
+
+/**
+ * Wrap a provider API so both stream entry points receive a context the
+ * resolved pi-ai generation can consume. Both branches are idempotent.
+ */
+export function withLegacyContext(
+  api: ProviderStreams,
+  generation: PiAiGeneration,
+): ProviderStreams {
+  const prepare = (context: Context): Context =>
+    generation === 'modern' ? foldModernContext(context) : adaptLegacyPiAiContext(context)
+  return {
+    ...api,
+    stream: (model, context, options) =>
+      api.stream(model, transcript<Parameters<typeof api.stream>[1]>(prepare(context)), options),
+    streamSimple: (model, context, options) =>
+      api.streamSimple(model, transcript<Parameters<typeof api.streamSimple>[1]>(prepare(context)), options),
+  }
+}
+
 
 /**
  * Inert pi-ai auth plane.
@@ -66,11 +184,18 @@ const INERT_AUTH: { credentials: CredentialStore; authContext: AuthContext } = {
 /** No per-token pricing is knowable for a subscription quota; report zero. */
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const
 
-/** Image-request budgets: this route is text-only, so the caps are inert. */
+/** Image-request budgets: this route is text-only, so the caps are inert.
+ * 0.2.2's resolved profile additionally requires the two count-style fields;
+ * values are deliberately far above the host's 50 so they never constrain a
+ * text-only route. */
 const REQUEST_IMAGE_BUDGETS = {
-  maxRequestImageBytes: 0,
-  requestImagePixelBudget: 0,
-  requestImageMaxBytes: 0,
+  maxRequestImages: 1_000_000,
+  imageOffloadCountQuantum: 1_000_000,
+  maxRequestImageBytes: 20_971_520,
+  requestImagePixelBudget: 4_194_304,
+  requestImageMaxBytes: 1_048_576,
+  maxImageBytes: 1_048_576,
+  requestImageBudgetCount: 14,
 } as const
 
 /**
@@ -257,7 +382,7 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     models: buildModels(),
     // The OpenAI-completions shape is already the shim's contract; the shim
     // forwards the requested model to Doubao as `model_item_key`.
-    api: openAICompletionsApi() as ProviderStreams,
+    api: withLegacyContext(openAICompletionsApi(), piAiRuntimeInfo().generation),
   })
 
   // `getModels` is delegated to a live read so stream dispatch still runs
