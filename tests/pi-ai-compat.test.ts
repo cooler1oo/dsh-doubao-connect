@@ -13,14 +13,16 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const packageJson = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as Record<string, any>
 
-// 这些是静态断言，验证 pi-ai 1.3.0 的依赖配置和上下文桥接函数。
+// 这些是静态断言，验证 pi-ai 的依赖配置和上下文桥接函数。
 // 真正的接缝 B（真实宿主首轮对话）属于 HITL，由用户按 docs/acceptance-checklist.md 完成，
 // 本文件不声称已验证。
-describe('pi-ai 1.3.0 兼容配置与上下文桥接', () => {
-  it('依赖锁到 pi-ai 1.3.0 + DSH rc.5，peer 声明覆盖 1.x', () => {
-    expect(packageJson.overrides?.['@earendil-works/pi-ai']).toBe('1.3.0')
+describe('pi-ai 兼容配置与上下文桥接', () => {
+  it('依赖锁到宿主实际加载的 pi-ai 版本 + DSH rc.5，peer 声明覆盖 1.x', () => {
+    // 宿主 dsh 0.2.2-rc.5 自带 1.7.0，而 pi-ai 是 external（运行时加载宿主那份）。
+    // 锁 1.3.0 会让「本地测试通过」与「线上能跑」脱节。
+    expect(packageJson.overrides?.['@earendil-works/pi-ai']).toBe('1.7.0')
     expect(packageJson.overrides?.['@deepseek-ai/dsh-llm-pi-ai']).toBe('0.2.2-rc.5')
-    expect(packageJson.devDependencies?.['@earendil-works/pi-ai']).toContain('1.3.0')
+    expect(packageJson.devDependencies?.['@earendil-works/pi-ai']).toContain('1.7.0')
     expect(packageJson.peerDependencies?.['@earendil-works/pi-ai']).toContain('>=1.0.0-0 <2.0.0')
     expect(packageJson.peerDependenciesMeta?.['@earendil-works/pi-ai']?.optional).toBe(true)
   })
