@@ -1027,6 +1027,12 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
         {models.some(model => model.rate !== null) && (
           <div className="dbq-note">{t('models.rateNote')}</div>
         )}
+        {/* A model the client discovered after this release is NOT auto-ticked,
+            so the card has to explain the "New" badge or it reads as a refresh
+            that dropped models. */}
+        {models.some(model => model.isNew) && (
+          <div className="dbq-note">{t('models.newNote')}</div>
+        )}
 
         <div className="dbq-models">
           {models.map(model => (
@@ -1041,6 +1047,7 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
                 <span className="dbq-model-name">
                   <span>{model.name}</span>
                   {model.badge !== null && <span className="dbq-badge">{model.badge}</span>}
+                  {model.isNew && <span className="dbq-badge">{t('models.newBadge')}</span>}
                   {/* The client's own multiplier, unchanged. A campaign tag
                       ("限时优惠 0.01x") is styled apart so a temporary promo
                       cannot be read as the standing price. */}

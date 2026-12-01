@@ -57,24 +57,46 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const SESSION_MAX_ENTRIES = 256
 
 /**
- * Stable key for a transcript's opening HUMAN turn.
+ * Private header carrying the Harness session id from the adapter to the shim.
  *
- * Keyed on the first `user` message rather than `messages[0]`: the Harness
- * usually opens with a system prompt that is IDENTICAL across unrelated chats,
- * so keying on it would collapse every conversation into one entry — and the
- * next turn would be appended to a stranger's thread.
- *
- * Hashed rather than stored: the key outlives a single request, and user text
- * has no business being held there.
+ * LOCAL ONLY: the shim is the only reader, and nothing forwards inbound headers
+ * upstream, so the id never leaves this machine. It is a hash of the id — not
+ * the id — that is kept as a session key.
  */
-export function sessionKeyOf(messages: readonly InboundMessage[] | undefined): string | undefined {
+export const SESSION_HEADER = 'x-dsh-doubao-session'
+
+function hashKey(seed: string): string {
+  return createHash('sha256').update(seed).digest('hex').slice(0, 32)
+}
+
+/**
+ * Stable key for one conversation.
+ *
+ * When the host names the session, that id IS the conversation: one DSH session
+ * is one Doubao thread, no matter how the transcript was rewritten between turns
+ * (compaction, an edited first prompt, the title provider running first).
+ *
+ * Without an id, fall back to the opening HUMAN turn. Keyed on the first `user`
+ * message rather than `messages[0]`: the Harness usually opens with a system
+ * prompt that is IDENTICAL across unrelated chats, so keying on it would collapse
+ * every conversation into one entry — and the next turn would be appended to a
+ * stranger's thread.
+ *
+ * Hashed rather than stored: the key outlives a single request, and neither user
+ * text nor the session id has any business being held there.
+ */
+export function sessionKeyOf(
+  messages: readonly InboundMessage[] | undefined,
+  hostSessionId?: string,
+): string | undefined {
+  if (hostSessionId !== undefined && hostSessionId !== '') return hashKey(`session\u0000${hostSessionId}`)
   if (!Array.isArray(messages) || messages.length === 0) return undefined
   const opening = messages.find((message) => message?.role === 'user') ?? messages[0]
   const text = typeof opening?.content === 'string'
     ? opening.content
     : JSON.stringify(opening?.content ?? '')
   if (!text) return undefined
-  return createHash('sha256').update(`${opening?.role ?? 'user'}\u0000${text}`).digest('hex').slice(0, 32)
+  return hashKey(`${opening?.role ?? 'user'}\u0000${text}`)
 }
 
 /**
