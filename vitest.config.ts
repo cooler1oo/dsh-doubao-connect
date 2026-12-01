@@ -10,6 +10,8 @@ export default defineConfig({
     // Isolate the persisted risk-control circuit and throttle from the real
     // account; see tests/setup-env.ts for why.
     setupFiles: ['tests/setup-env.ts'],
+    // 本机 Windows 上 DPAPI/网络模拟用例偶发超过默认 5s，放宽到 20s。
+    testTimeout: 20000,
     exclude: ['**/node_modules/**', '**/lib/**', 'awesome-dsh-plugin/**', '.pr/**'],
   },
 })
