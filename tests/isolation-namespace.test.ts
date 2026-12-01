@@ -28,6 +28,21 @@ function source(relative: string): string {
 }
 
 describe('dsh-doubao-connect isolation namespace', () => {
+  it('writes relay debug logs under the new namespace', () => {
+    const relay = source('src/doubao-browser-relay.ts')
+    expect(relay).toContain('DSH_DOUBAO_CONNECT_RELAY_DEBUG')
+    expect(relay).toContain("'.dsh', 'dsh-doubao-connect-relay-debug.log'")
+    expect(relay).not.toContain("'doubao-relay-debug.log'")
+    // Protocol fields and client data paths must stay exactly as they were.
+    const upstream = source('src/doubao-upstream.ts')
+    for (const field of ['need_deep_think', 'model_item_key', 'reasoning_effort', 'mode_id']) {
+      expect(upstream).toContain(field)
+    }
+    expect(source('src/doubao-discovery.ts')).toContain('Default/Preferences')
+    expect(source('src/doubao-profile.ts')).toContain("'Default', 'Network', 'Cookies'")
+    expect(source('src/doubao-shim.ts')).toContain('/v1/chat/completions')
+  })
+
   it('uses the new id for the package, Cordis entry, and provider', () => {
     const pkg = JSON.parse(source('package.json'))
     expect(pkg.name).toBe('dsh-doubao-connect')
