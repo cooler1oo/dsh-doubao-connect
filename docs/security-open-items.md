@@ -21,16 +21,16 @@
 
 ## 二、仍然成立、但**未排除**的攻击面（必须记住）
 
-### S1 登录用 Chrome profile 永不清理，且带系统扩展 —— 最高可疑
+### S1 登录用 Chrome profile 永不清理（扩展注入已加固）—— 最高可疑
 - 路径：`C:\Users\39681\.dsh\dsh-doubao-connect-browser-profile`，**58 MB，扫码后不删除**。
   `src/doubao-auth-browser.ts` 全文件**没有任何删除该 profile 的代码**（`src/` 内唯一 rmSync 在
   `doubao-auth.ts:300`，删的是 mkdtemp 临时目录，不是它）。注释 :738-744 明确写「the profile keeps
   its device ids across runs」，是有意持久化。
 - 后果：该 profile 内留有 `Default/History`（已确认只有 `https://www.doubao.com/chat/`）、
   `Login Data`、`Web Data`、`Network/Cookies`。它是一份**长期存在、含登录痕迹的浏览器身份**。
-- **关键**：启动参数 `--remote-debugging-port=<port> --user-data-dir=<profile> --no-first-run
-  --no-default-browser-check --disable-features=Translate`（:364-371 与 :760-766）**没有
-  `--disable-extensions`**。于是该 profile 继承了系统级注册的扩展：
+- **关键**：加固前的启动参数 `--remote-debugging-port=<port> --user-data-dir=<profile> --no-first-run
+  --no-default-browser-check --disable-features=Translate` **没有 `--disable-extensions`**。
+  于是该 profile 继承了系统级注册的扩展：
   - `ncennffkjdiamlpmcbajkmaiiiddgioo` = **迅雷 Chrome 支持 3.52.5_0**，其 manifest 的
     content_scripts 为 `matches: http://*/*, https://*/*`、`all_frames: true`、`run_at: document_start`
     —— **会在豆包登录页和每一个页面上注入脚本**。
@@ -38,6 +38,11 @@
     npeicpdbkakmehahjeeohfdhnlpdklia / nmmhkkegccagdldgiimedpiccmgmieda），说明它是被别的软件
     注册进来、专门在这个干净 profile 里加载的。
   - 这一条足以解释「登录过程中有第三方脚本在同源页面上活动」，且**与插件作者无关**，但同样构成风险。
+
+> **2026-12-01 已加固**：登录浏览器统一走 `src/doubao-auth-browser.ts:57` 的 `loginBrowserArgs`，
+> 固定带 `--disable-extensions`，扩展不再加载。profile 按 `docs/design-decisions.md` D6 保留
+> （它承载设备身份）。上一段是加固**前**的观测记录，保留作为风险证据 —— profile 本身的持久化仍在，
+> S1 未完全消解。
 
 ### S2 CDP 调试端口无鉴权
 - `--remote-debugging-port` 只监听 `127.0.0.1`（`allocateDebugPort` 用 `server.listen(0,'127.0.0.1')`，
@@ -61,7 +66,8 @@
    > 需重启宿主进程才生效。
 2. 建议在复现前后各跑一次 `node lib/cli-doctor.js`，记录 `identity` 行的 `aid` 是否变化。
 3. 若再次出现可疑会话，**不要删除**，先截图 + 记下时间戳，再对照 prompt.log。
-4. 可选加固（待拍板）：登录完成后删除该 Chrome profile；启动参数加 `--disable-extensions`。
+4. 加固进展：启动参数加 `--disable-extensions` 已于 2026-12-01 落地（见 S1 下的加固说明）；
+   删除该 Chrome profile 仍未做（D6 决定保留，它承载设备身份）。
 
 ## 四、结论的诚实表述
 
@@ -116,6 +122,7 @@
 - 保留碎碎念但不想让它用豆包：把 `whisperModel` 填成别的 provider/model（不要留空）。
 - 想彻底不显示这个宠物：`display` 改为 `none`。
 
-> 注意：本节写完后，第一至四节里 S1（持久化 Chrome profile + 全站注入扩展）与 S2（无鉴权 CDP）
-> **仍然是真实风险面**，只是与本次「莫名会话」无关。是否加固仍待用户拍板。
+> 注意：本节写完后，第一至四节里 S1 的持久化 profile 与 S2（无鉴权 CDP）**仍然是真实风险面**，
+> 只是与本次「莫名会话」无关。S1 的全站注入扩展那一半已于 2026-12-01 加固（`loginBrowserArgs`
+> 固定带 `--disable-extensions`），profile 保留；S2 仍待拍板。
 

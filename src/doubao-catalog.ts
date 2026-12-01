@@ -493,6 +493,18 @@ export function supportsReasoning(id: string): boolean {
 }
 
 /**
+ * What a model accepts as input, in the shape both pi-ai's `input` and the
+ * host's discovery descriptor want.
+ *
+ * One expression, because the picker (discovery) and the request side
+ * (`toPiModel`) must never disagree: declaring `image` in one place and not the
+ * other shows an attachment button for a picture the request then drops.
+ */
+export function inputModalitiesOf(model: DoubaoModelInfo): ('text' | 'image')[] {
+  return model.image === true ? ['text', 'image'] : ['text']
+}
+
+/**
  * Publish the catalog as pi-ai model descriptors.
  *
  * `models` defaults to the static list but is normally the DISCOVERED one — the
@@ -507,9 +519,9 @@ export function discoverDoubaoModels(
     name: model.badge === undefined ? model.name : `${model.name} · ${model.badge}`,
     contextWindow: DOUBAO_CONTEXT_WINDOW,
     maxTokens: DOUBAO_MAX_TOKENS,
-    // Text-only: this route sends one Doubao text_block and never forwards
-    // image parts, so advertising otherwise would be a lie the picker honours.
-    inputModalities: ['text'],
+    // The 生图 alias PRODUCES pictures and the 「工作任务」 routes were never
+    // measured reading one, so neither declares image.
+    inputModalities: inputModalitiesOf(model),
     reasoning: model.reasoning,
   }))
 }

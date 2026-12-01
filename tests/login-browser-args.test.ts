@@ -9,7 +9,7 @@ import { loginBrowserArgs } from '../src/doubao-auth-browser.ts'
 
 const PROFILE = 'C:/Users/x/.dsh/dsh-doubao-connect-browser-profile'
 
-describe('loginBrowserArgs', () => {
+describe('sign-in browser launch flags', () => {
   const args = loginBrowserArgs({ port: 9401, profile: PROFILE })
 
   it('disables extensions', () => {
