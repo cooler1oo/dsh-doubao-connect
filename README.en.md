@@ -7,11 +7,11 @@
 > There is exactly one way in: **one browser QR sign-in**. Windows x64 only — the
 > session is sealed locally with Windows DPAPI.
 
-[![npm version](https://img.shields.io/npm/v/dsh-connect-doubao.svg)](https://www.npmjs.com/package/dsh-connect-doubao)
-[![license](https://img.shields.io/npm/l/dsh-connect-doubao.svg)](./LICENSE)
+[![npm version](https://img.shields.io/npm/v/dsh-doubao-connect.svg)](https://www.npmjs.com/package/dsh-doubao-connect)
+[![license](https://img.shields.io/npm/l/dsh-doubao-connect.svg)](./LICENSE)
 [![dshfind](https://img.shields.io/badge/dshmarket-dshfind-blueviolet)](https://dshfind.dev)
 
-![Doubao card: quota panel and model checklist](docs/assets/dsh-connect-doubao-quota-card.png)
+![Doubao card: quota panel and model checklist](docs/assets/dsh-doubao-connect-quota-card.png)
 
 ---
 
@@ -23,7 +23,7 @@ neither required nor read.**
 Pressing 「重新登录」 in the card opens a dedicated Chromium window on Doubao's login
 page. Once you scan the code (or finish the phone-verification flow) the plugin
 pulls the session cookies over CDP and seals them with Windows DPAPI into
-`%USERPROFILE%\.dsh\doubao-credentials-browser.dpapi`. Only that one moment needs a
+`%USERPROFILE%\.dsh\dsh-doubao-connect-credentials-browser.dpapi`. Only that one moment needs a
 human; everything after it is plain HTTP.
 
 | Requirement | Notes |
@@ -54,7 +54,7 @@ With no session the plugin fails loudly ("还没有浏览器登录态…") rathe
   request (3/4/5); dotted = declared by the menu only (6 极高 / 7 最高).
 - **Deep thinking on by default** — no extra switch: non-task models send
   `need_deep_think: 3` on every turn, task models keep the captured `10001`. Set
-  `DSH_DOUBAO_DEEP_THINK=0` to turn it back off.
+  `DSH_DOUBAO_CONNECT_DEEP_THINK=0` to turn it back off.
 - **Read-only quota panel** — 5-hour, weekly and activity-grant windows as bars, each
   with a **reset countdown**; manual refresh plus a 5-minute automatic poll.
 - **Model checklist** — ticked entries appear in DSH's model picker and are sent as
@@ -93,13 +93,13 @@ works everywhere):
   > This screenshot is from **0.4.0**: back then the task-mode models were only
   > rendered, not wired up, and the badges used the client's own names. Since 0.4.1
   > they carry the `工作任务` badge and actually answer; the screenshot is not re-shot.
-- ✅ **A 「豆包（Doubao）」 group appears in DSH's model picker** with the entries
+- ✅ **A 「豆包（Doubao Connect）」 group appears in DSH's model picker** with the entries
   listed individually. This is the **end-to-end evidence that provider registration
   and the catalog both work**.
 - ✅ **The checklist is interactive** — one checkbox per row plus `刷新` / `全选` /
   `全不选` / `保存` buttons.
 
-![Doubao entries in the model picker](docs/assets/dsh-connect-doubao-settings-section.png)
+![Doubao entries in the model picker](docs/assets/dsh-doubao-connect-settings-section.png)
 
 ### Code- and packet-level evidence (not screenshots)
 
@@ -144,7 +144,7 @@ config. They are observed, not inferred.
 **The deep-thinking switch is ON by default** (since 2026-11-07): non-task models send
 `need_deep_think: 3` together with `ext.use_deep_think: "3"`, while the task models
 (2.1 Lite / Pro / Auto) keep the `10001` shape captured from the official client.
-`DSH_DOUBAO_DEEP_THINK=0` restores the ordinary non-thinking turn. The effort level
+`DSH_DOUBAO_CONNECT_DEEP_THINK=0` restores the ordinary non-thinking turn. The effort level
 still travels only as `reasoning_effort`; the switch is a separate axis.
 
 「豆包 快速」 **does not think**: with the switch fully on and effort at high its reply is
@@ -174,7 +174,7 @@ DSH (pi-ai provider)
 
 1. **Credentials** come only from the browser sign-in: one CDP `Storage.getCookies`
    call, sealed immediately with Windows DPAPI into
-   `~/.dsh/doubao-credentials-browser.dpapi`. The values reach the outbound request
+   `~/.dsh/dsh-doubao-connect-credentials-browser.dpapi`. The values reach the outbound request
    header and nothing else — never logs, argv, the environment or another file.
 2. **Provider** translates pi-ai's OpenAI-shaped request into Doubao's dialect
    (`bot_id` + `reasoning_effort`).
@@ -188,7 +188,7 @@ DSH (pi-ai provider)
    The DSH host records tool calls and results. File-change counts come only from returned
    DSH diff data; missing statistics are never estimated. Only upstream-provided
    `reasoning_content` is forwarded when present; hidden reasoning is not guaranteed.
-5. **Read-only routes** — `/plugins/dsh-connect-doubao/quota` and `/catalog` serve quota
+5. **Read-only routes** — `/plugins/dsh-doubao-connect/quota` and `/catalog` serve quota
    and catalog from an **explicit allow-list** (no upstream field is passed through),
    and refuse non-loopback origins.
 
@@ -198,14 +198,14 @@ DSH (pi-ai provider)
 
 ```bash
 # ① via the DSH CLI (recommended)
-dsh plugin --profile desktop add dsh-connect-doubao
+dsh plugin --profile desktop add dsh-doubao-connect
 
 # ② from npm
-npm install -g dsh-connect-doubao
-dsh plugin --profile desktop add dsh-connect-doubao
+npm install -g dsh-doubao-connect
+dsh plugin --profile desktop add dsh-doubao-connect
 
 # ③ local development (never published; links the source directory)
-dsh plugin --profile desktop add "E:\path\to\dsh-connect-doubao"
+dsh plugin --profile desktop add "E:\path\to\dsh-doubao-connect"
 ```
 
 > Option ③ writes a `link:` dependency — after editing the sources, just run
@@ -236,12 +236,12 @@ plugin marketplace and what keeps runtime types consistent.
 **Session** — one source only (`src/doubao-auth.ts` + `src/doubao-auth-browser.ts`):
 
 1. the card's 「重新登录」 launches a dedicated Chromium profile
-   (`~/.dsh/doubao-browser-profile`) on `https://www.doubao.com/chat/`;
+   (`~/.dsh/dsh-doubao-connect-browser-profile`) on `https://www.doubao.com/chat/`;
 2. you scan the code, and the plugin collects every cookie with one CDP
    `Storage.getCookies` call;
 3. only the Doubao/Bytedance cookies are kept, and only if all 9 required session
    cookies are there; the result is sealed with Windows DPAPI into
-   `%USERPROFILE%\.dsh\doubao-credentials-browser.dpapi` (current-user scope — another
+   `%USERPROFILE%\.dsh\dsh-doubao-connect-credentials-browser.dpapi` (current-user scope — another
    account or machine cannot open it);
 4. every later request reads that file, cached in-process for 10 minutes.
 
@@ -255,7 +255,7 @@ is what was just captured, so there is no older copy to prefer.
 
 **Data directory (unrelated to the session).** `listDoubaoProfiles`
 (`src/doubao-profile.ts`) tries, cheapest first: `profileDir` from the settings file /
-`DSH_DOUBAO_PROFILE` → AppData candidates → the running client's `--user-data-dir` →
+`DSH_DOUBAO_CONNECT_PROFILE` → AppData candidates → the running client's `--user-data-dir` →
 a time-boxed drive scan. It now feeds only the client-cache model discovery and the
 task-mode workspace; when it finds nothing the workspace falls back to a temp directory
 and chat still works.
@@ -270,12 +270,12 @@ and chat still works.
 
 ```bash
 # check the whole chain without spending inference quota
-dsh-connect-doubao-doctor
-dsh-connect-doubao-doctor --json
+dsh-doubao-connect-doctor
+dsh-doubao-connect-doctor --json
 
 # smoke probe (spends one inference request)
-dsh-connect-doubao-probe --prompt "hi"
-dsh-connect-doubao-probe --prompt "hi" --model 5 --thinking high --json
+dsh-doubao-connect-probe --prompt "hi"
+dsh-doubao-connect-probe --prompt "hi" --model 5 --thinking high --json
 ```
 
 Full `probe` flags:

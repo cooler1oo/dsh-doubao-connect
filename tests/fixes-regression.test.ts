@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/doubao-catalog.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/doubao-catalog.ts'
 import { buildImagePrompt, createDoubaoShim, requestOptions } from '../src/doubao-shim.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
 import { streamChat } from '../src/doubao-upstream.ts'
@@ -65,7 +65,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.unstubAllGlobals()
   setProfileOverride(undefined)
-  delete process.env.DSH_DOUBAO_DEEP_THINK
+  delete process.env.DSH_DOUBAO_CONNECT_DEEP_THINK
   for (const shim of shims.splice(0)) {
     await shim.close()
   }
@@ -416,7 +416,7 @@ describe('model discovery and catalog completeness regressions', () => {
       },
     })
     const readCount = async (): Promise<number> => {
-      const models = await adapter.listModels('doubao')
+      const models = await adapter.listModels(DOUBAO_PROVIDER)
       return models.length
     }
     expect(await readCount()).toBe(0)

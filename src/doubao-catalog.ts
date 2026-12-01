@@ -24,14 +24,14 @@ import { readFileSync } from 'node:fs'
  * `need_deep_think = 10000 + level` plus `ext.use_deep_think`. See
  * {@link DOUBAO_REASONING_LEVELS} for which levels are verified.
  *
- * @module dsh-connect-doubao/catalog
+ * @module dsh-doubao-connect/catalog
  */
 
 /** Provider route id this bundle owns. */
-export const DOUBAO_PROVIDER = 'doubao'
+export const DOUBAO_PROVIDER = 'dsh-doubao-connect'
 
 /** Shown in the DSH model picker. */
-export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao）'
+export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao Connect）'
 
 /**
  * How much context a Doubao conversation holds, in tokens.

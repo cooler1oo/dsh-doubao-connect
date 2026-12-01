@@ -14,7 +14,7 @@
  * contexts ships the modern generation and a native legacy context is an
  * identity under both gate branches.
  *
- * @module dsh-connect-doubao/pi-ai-runtime
+ * @module dsh-doubao-connect/pi-ai-runtime
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

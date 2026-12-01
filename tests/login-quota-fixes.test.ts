@@ -62,7 +62,7 @@ describe('login & DPAPI credential fixes', () => {
     })).toBe('signed_out')
 
     mkdirSync(join(home, '.dsh'), { recursive: true })
-    writeFileSync(join(home, '.dsh', 'doubao-credentials-browser.dpapi'), Buffer.from('corrupt-dpapi-blob'))
+    writeFileSync(join(home, '.dsh', 'dsh-doubao-connect-credentials-browser.dpapi'), Buffer.from('corrupt-dpapi-blob'))
     const corrupt = loadDoubaoCredentials({ force: true })
     expect(corrupt.ok).toBe(false)
     expect(corrupt.reason).toContain('无法解密')

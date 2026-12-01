@@ -11,7 +11,7 @@
  *
  *   0. the directory the user picked in the settings card — stored in this
  *      plugin's own settings file and applied through {@link setProfileOverride}
- *   1. `DSH_DOUBAO_PROFILE`  — escape hatch, for scripted setups.
+ *   1. `DSH_DOUBAO_CONNECT_PROFILE`  — escape hatch, for scripted setups.
  *   2. AppData candidates    — the default layout, and free (four `existsSync`)
  *   3. process command line  — `Doubao.exe --user-data-dir=…`, authoritative
  *                              but costs a `powershell.exe` (≈0.8 s), so it is
@@ -27,7 +27,7 @@
  * jar in AppData. `loadDoubaoCredentials` walks the list and keeps the first
  * profile that actually decrypts into a usable session.
  *
- * @module dsh-connect-doubao/profile
+ * @module dsh-doubao-connect/profile
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -62,7 +62,7 @@ export interface ProfileProbeDeps {
 }
 
 /** Env var a user can set to point at their profile (the folder holding `Default`). */
-export const PROFILE_ENV = 'DSH_DOUBAO_PROFILE'
+export const PROFILE_ENV = 'DSH_DOUBAO_CONNECT_PROFILE'
 
 /**
  * The directory the user picked in the settings card, if any.

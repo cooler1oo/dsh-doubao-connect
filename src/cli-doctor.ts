@@ -121,13 +121,13 @@ export async function runDoctor(): Promise<DoctorReport> {
       checks.push({
         name: 'identity',
         status: 'fail',
-        detail: '还没有网页身份，直连会以桌面端身份发请求（容易触发 710022004）；运行 dsh-connect-doubao-doctor --fingerprint',
+        detail: '还没有网页身份，直连会以桌面端身份发请求（容易触发 710022004）；运行 dsh-doubao-connect-doctor --fingerprint',
       })
     } else if (/SamanthaDoubao/i.test(fingerprint.userAgent)) {
       checks.push({
         name: 'identity',
         status: 'fail',
-        detail: '记录的仍是桌面端身份（UA 带 SamanthaDoubao）；重新运行 dsh-connect-doubao-doctor --fingerprint',
+        detail: '记录的仍是桌面端身份（UA 带 SamanthaDoubao）；重新运行 dsh-doubao-connect-doctor --fingerprint',
       })
     } else {
       checks.push({
@@ -278,14 +278,14 @@ export async function runDoctor(): Promise<DoctorReport> {
 
   return {
     ok: checks.every((check) => check.status === 'ok'),
-    plugin: 'dsh-connect-doubao',
+    plugin: 'dsh-doubao-connect',
     checks,
   }
 }
 
 function renderText(report: DoctorReport): string {
   const mark: Record<CheckStatus, string> = { ok: '[ ok ]', fail: '[FAIL]', skip: '[skip]' }
-  const lines = [`dsh-connect-doubao doctor`, '']
+  const lines = [`dsh-doubao-connect doctor`, '']
   for (const check of report.checks) {
     lines.push(`${mark[check.status]} ${check.name.padEnd(12)} ${check.detail}`)
   }
@@ -307,7 +307,7 @@ export { classifyDoubaoFailure, DoubaoUpstreamError }
  */
 /** Where the relay switch lives; the module reads this same file per request. */
 function relayConfigPath(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-relay.json')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-relay.json')
 }
 
 /** Merge the switch into the existing config so a port/timeout survives. */
@@ -328,7 +328,7 @@ async function runCli(): Promise<void> {
   if (relayFlag !== -1) {
     const mode = process.argv[relayFlag + 1]
     if (mode !== 'on' && mode !== 'off') {
-      process.stdout.write('用法：dsh-connect-doubao-doctor --relay on|off\n')
+      process.stdout.write('用法：dsh-doubao-connect-doctor --relay on|off\n')
       process.exitCode = 2
       return
     }
@@ -336,7 +336,7 @@ async function runCli(): Promise<void> {
     if (mode === 'on' && !browserRelayAvailable()) {
       process.stdout.write(
         `已写入 ${relayConfigPath()}，但还没找到可用的浏览器配置。\n`
-        + '先运行 dsh-connect-doubao-doctor --verify 打开官方页面完成一次登录，之后对话才会走真实浏览器。\n',
+        + '先运行 dsh-doubao-connect-doctor --verify 打开官方页面完成一次登录，之后对话才会走真实浏览器。\n',
       )
       return
     }
@@ -373,7 +373,7 @@ async function runCli(): Promise<void> {
     process.stdout.write(
       `已打开官方页面：${url}\n`
       + '如果页面出现滑块/人机验证，请在这一个人工浏览器里完成它（插件不会绕过）。\n'
-      + '验证完成后运行：dsh-connect-doubao-doctor --resume\n',
+      + '验证完成后运行：dsh-doubao-connect-doctor --resume\n',
     )
     return
   }

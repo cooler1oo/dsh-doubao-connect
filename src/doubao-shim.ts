@@ -31,7 +31,7 @@ import { join } from 'node:path'
  *   入站加固层的做法（loopback 绑定、Host/Origin 校验、常量时间 bearer 比对、
  *   JSON content-type 强制、body 上限）由该项目确立，本文件原样复用其安全策略。
  *
- * @module dsh-connect-doubao/shim
+ * @module dsh-doubao-connect/shim
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -293,7 +293,7 @@ export function requestOptions(
    * with `need_deep_think: 0`. Without this the picker's 低/中/高 is a control
    * that changes nothing — which is exactly what it looked like.
    *
-   * `DSH_DOUBAO_DEEP_THINK=0` turns it back off, for the one case worth
+   * `DSH_DOUBAO_CONNECT_DEEP_THINK=0` turns it back off, for the one case worth
    * debugging that way: a thinking turn whose first token arrives much later.
    *
    * 「工作任务」 models are deliberately left UNSET rather than sent `true`:
@@ -323,7 +323,7 @@ export function requestOptions(
     : {
         deepThink: parsed.reasoning_effort === 'off'
           ? false
-          : process.env.DSH_DOUBAO_DEEP_THINK !== '0',
+          : process.env.DSH_DOUBAO_CONNECT_DEEP_THINK !== '0',
       }
   return {
     ...think,
@@ -361,7 +361,7 @@ export function imageMarkdown(images: readonly DoubaoImage[]): string {
  */
 export async function imageMarkdownLocal(images: readonly DoubaoImage[]): Promise<string> {
   if (images.length === 0) return ''
-  const dir = join(homedir(), '.dsh', 'doubao-images')
+  const dir = join(homedir(), '.dsh', 'dsh-doubao-connect-images')
   const parts: string[] = []
   for (const [i, image] of images.entries()) {
     const fallback = `![豆包生图 ${i + 1}](${markdownSafeUrl(image.url)})`
@@ -1289,7 +1289,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // Diagnosis for "why did it answer something unrelated": the prompt is the
       // only thing we control, so being able to see exactly what went upstream is
       // the difference between debugging and guessing.
-      if (process.env.DSH_DOUBAO_DEBUG_PROMPT === '1') {
+      if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PROMPT === '1') {
         const raw = JSON.stringify((parsed.messages ?? []).map((m) => ({
           r: m.role,
           t: flattenContent(m.content).slice(0, 200),
@@ -1299,7 +1299,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
           + `RAW=${raw}\n${prompt.slice(0, 2000)}\n---\n`
         process.stderr.write(line)
         try {
-          appendFileSync(join(homedir(), '.dsh', 'doubao-prompt.log'), line)
+          appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-prompt.log'), line)
         } catch {
           /* diagnostics must never break the request */
         }
@@ -1331,7 +1331,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       }
       // Diagnosis without a debugger: which path this turn took, how much text
       // went upstream, and whether a thread id was reused. Never logs content.
-      if (process.env.DSH_DOUBAO_DEBUG_PLAN === '1') {
+      if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PLAN === '1') {
         process.stderr.write(
           `[plan] continuation=${isContinuationTurn} ` +
           `messages=${parsed.messages?.length ?? 0} ` +

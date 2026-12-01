@@ -9,7 +9,7 @@
 ### 1. 发布 npm
 
 ```powershell
-cd E:\project\新建文件夹\dsh-connect-doubao
+cd E:\project\新建文件夹\dsh-doubao-connect
 npm publish --registry=https://registry.npmjs.org/ --access public
 ```
 
@@ -23,15 +23,15 @@ git push origin main
 
 ### 3. 提市场 PR
 
-改 `awesome-dsh-plugin-submission/Wahwayhale__dsh-connect-doubao.yml` 的 `description`，然后：
+改 `awesome-dsh-plugin-submission/Wahwayhale__dsh-doubao-connect.yml` 的 `description`，然后：
 
 ```powershell
 git clone https://github.com/awesome-dsh-plugin/awesome-dsh-plugin.git
 cd awesome-dsh-plugin
 git checkout -b update-xxx
-# 覆盖 data/plugins/Wahwayhale__dsh-connect-doubao.yml（去掉本地文件的注释头）
+# 覆盖 data/plugins/Wahwayhale__dsh-doubao-connect.yml（去掉本地文件的注释头）
 git diff --stat          # 应该只有几行
-git add data/plugins/Wahwayhale__dsh-connect-doubao.yml
+git add data/plugins/Wahwayhale__dsh-doubao-connect.yml
 git commit -m "..."
 git push origin update-xxx
 ```
@@ -81,10 +81,10 @@ node scripts/publish-checklist.mjs       # 18 项，要看到 READY TO SUBMIT
 
 | 层 | 检查方式 | 0.6.0 时的实际值 |
 | --- | --- | --- |
-| npm | `registry.npmjs.org/dsh-connect-doubao` → `dist-tags.latest` | 0.6.0 ✓ |
+| npm | `registry.npmjs.org/dsh-doubao-connect` → `dist-tags.latest` | 0.6.0 ✓ |
 | 市场站点 | **`https://awesome-dsh-plugin.com/plugins.json`** | 0.6.0 ✓ |
 | 本地 dshmarket | `GET http://127.0.0.1:<port>/dsh-market/registry` → `registry.updated` | 曾停在 11-11 |
-| 本地已装 | `GET .../dsh-market/installed` | `"dsh-connect-doubao": "link:E:/project/..."` |
+| 本地已装 | `GET .../dsh-market/installed` | `"dsh-doubao-connect": "link:E:/project/..."` |
 
 **注意市场站点的域名**：dshmarket 的 registry 指向 `awesome-dsh-plugin.com`，不是 `awesome-dsh-plugin.github.io`。两个域名数据可能不同步，查错地方会得出错误结论。
 
@@ -139,7 +139,7 @@ node scripts/publish-checklist.mjs       # 18 项，要看到 READY TO SUBMIT
 
 ## 七、本地开发模式的副作用
 
-`package.json` 里是 `link:E:/project/新建文件夹/dsh-connect-doubao`，好处是改代码即时生效，代价是：
+`package.json` 里是 `link:E:/project/新建文件夹/dsh-doubao-connect`，好处是改代码即时生效，代价是：
 
 - `/dsh-market/installed` 拿不到版本号
 - 市场卡片显示的是目录记录值，可能滞后

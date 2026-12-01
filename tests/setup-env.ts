@@ -10,8 +10,8 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-process.env.DSH_DOUBAO_RISK_STATE_PATH = join(tmpdir(), `dsh-doubao-test-circuit-${process.pid}.json`)
-process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '0'
-process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
+process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH = join(tmpdir(), `dsh-doubao-test-circuit-${process.pid}.json`)
+process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS = '0'
+process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS = '0'
 // A test must never drive (or spawn) a real browser.
-process.env.DSH_DOUBAO_BROWSER_RELAY = '0'
+process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY = '0'
