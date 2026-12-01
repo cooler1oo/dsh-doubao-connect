@@ -11,7 +11,7 @@
 | P1 | 豆包客户端出现「人格提示词 + ciallo」可疑会话，怀疑账号被入侵 | 最高 | 非插件私藏。DSH 每轮把自身 system prompt（含技能目录/MCP 列表/记忆页）折成 system 消息后整段发给豆包（`src/doubao-adapter.ts:54-71` + `src/doubao-shim.ts:519-568`），于是豆包侧留下会话记录。全库 grep `ciallo` 0 命中；凭据为 DPAPI 密文、无外发代码 | **待取证定论**（调试日志 + 用户查登录设备） |
 | P2 | 模型勾选不生效：设置里只勾 3 个，选择器仍出现未勾选的 person-* 模型 | 高 | `src/doubao-catalog.ts:526-527` 过滤条件写成「勾选的 OR 静态清单里没有的」，导致动态发现的新模型全部绕过勾选 | 已定位，待修 |
 | P3 | 思考强度档位虚多：所有模型都显示 8 档（Default/Off/Minimal/Low/Medium/High/Xhigh/Max） | 高 | `src/doubao-adapter.ts:252-266` `ladderOf` 在模型未声明 `reasoningOptions` 时回落固定三档，上层 `:232-242` 又统一映射 pi-ai 六档，数量由代码决定而非模型声明 | 已定位，待修 |
-| P4 | 无识图能力：发图片只发出本地路径 | 高 | `src/doubao-adapter.ts:277` 硬编码 `input: ['text']`；且 `src/` 内完全没有图片上传通道（grep `upload_image\|image_block\|pic_block` 0 命中） | 已定位，待调研上游可行性 |
+| P4 | 无识图能力：发图片只发出本地路径 | 高 | 根因是两处：`input` 硬编码 `['text']`，且 `src/` 内没有图片上传通道 | **已修**：`src/doubao-upload.ts` 打通四步链路（prepare_upload → ApplyImageUpload/PUT/Commit → pre_handle → 10052 附件块），能力按模型声明（仅 `0` / `3`） |
 | P5 | 回答中途被截断 | 中 | 实为上游**内容审核拦截**（`PI_AI_ERROR: 豆包内容审核拦截了这条消息`），非风控未绕过。代码已按 `kind:'content_blocked'` 显式报错（`src/doubao-upstream.ts:2179-2186`），处理正确 | 非缺陷，属上游策略 |
 | P6 | 设置卡片文案过期：`tools.note` 称「工作任务模式的本地通道暂不支持此方式」，与 `README.md:136` 及实现不一致 | 低 | `src/locales.ts:77` | 待修 |
 | P7 | `dsh-doubao-connect-HANDOFF/` 26 个内部文档已随公开仓库发布 | 中 | 仓库 public，已推 main 与 integration/phase1。内容无凭据，但属内部资料 | **待用户拍板** |

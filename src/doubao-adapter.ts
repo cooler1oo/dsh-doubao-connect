@@ -265,8 +265,14 @@ function ladderOf(info: DoubaoModelInfo): number[] {
   return [...new Set(rungs)]
 }
 
-/** Build one pi-ai model descriptor pointing at the loopback shim. */
-function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): Model<Api> {
+/**
+ * Build one pi-ai model descriptor pointing at the loopback shim.
+ *
+ * Exported for the capability test: `input` is the single switch that decides
+ * whether pi-ai sends an attached picture at all, so it is asserted directly
+ * rather than through DSH's own model list (which does not carry it).
+ */
+export function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): Model<Api> {
   const levels = thinkingLevelMap(info)
   return {
     id: info.id,
@@ -274,7 +280,9 @@ function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): 
     api: 'openai-completions',
     provider: providerId,
     baseUrl,
-    input: ['text'],
+    // pi-ai only emits image blocks for a model whose input lists 'image', so this
+    // flag IS the switch that makes an attached picture travel at all.
+    input: info.image === true ? ['text', 'image'] : ['text'],
     cost: NO_COST,
     contextWindow: DOUBAO_CONTEXT_WINDOW,
     maxTokens: DOUBAO_MAX_TOKENS,

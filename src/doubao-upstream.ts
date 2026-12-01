@@ -224,6 +224,25 @@ export interface DoubaoUpstreamTelemetry {
 }
 
 /** One generated image from a creation block (`block_type: 2074`). */
+/**
+ * One uploaded image, as the completion's 10052 attachment block carries it.
+ *
+ * Field names are the captured ones (docs/design-decisions.md D5 step 4), not
+ * a rename of our own: the server matches them exactly.
+ */
+export interface DoubaoAttachment {
+  /** Ties the block to the pre_handle uplink entity; generated locally. */
+  identifier: string
+  /** Original file name, shown to the model and in the transcript. */
+  name: string
+  /** Object key, `tos-cn-i-<service>/<hash>.<ext>`. */
+  uri: string
+  width: number
+  height: number
+  /** Without the dot (`png`, `jpeg`, `webp`). */
+  format: string
+}
+
 export interface DoubaoImage {
   /** Server task id for this creation. */
   taskId?: string
@@ -403,6 +422,14 @@ export interface ChatRequestOptions {
   workspace?: string
   /** DSH functions declared on this request; never expanded to undeclared tools. */
   declaredTools?: readonly InboundTool[]
+  /**
+   * Images already uploaded for this turn (see `doubao-upload.ts`).
+   *
+   * Each one becomes an attachment inside the message's 10052 block. Empty or
+   * absent leaves the body byte-identical to the text-only request the rest of
+   * the suite pins.
+   */
+  attachments?: readonly DoubaoAttachment[]
 }
 
 /* ------------------------------------------------------------------ *
@@ -528,8 +555,52 @@ export function withImagePrefix(prompt: string, options: ChatRequestOptions = {}
   return `生成图片：${prompt}`
 }
 
+/**
+ * The 10052 attachment block: one entry per uploaded image.
+ *
+ * Shape transcribed from the captured request (docs/design-decisions.md D5 step
+ * 4) — every literal here (`type: 1` for an image, the parse/review/upload
+ * status triple, `progress: 100`) is the client's value, not a default of ours.
+ */
+function attachmentBlock(attachments: readonly DoubaoAttachment[]) {
+  return {
+    block_type: 10052,
+    block_id: randomUUID(),
+    parent_id: '',
+    meta_info: [],
+    extra_info: {},
+    append_fields: [],
+    content: {
+      attachment_block: {
+        attachments: attachments.map((attachment) => ({
+          type: 1,
+          identifier: attachment.identifier,
+          image: {
+            name: attachment.name,
+            uri: attachment.uri,
+            image_ori: {
+              url: '',
+              width: attachment.width,
+              height: attachment.height,
+              format: attachment.format,
+              url_formats: {},
+            },
+          },
+          parse_state: 0,
+          review_state: 1,
+          upload_status: 1,
+          progress: 100,
+          src: '',
+        })),
+      },
+      pc_event_block: '',
+    },
+  }
+}
+
 export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) {
   prompt = withImagePrefix(prompt, options)
+  const attachments = options.attachments ?? []
   const model = findDoubaoModel(options.modelKey)
   const level = findReasoningLevel(options.reasoningLevel)
   const task = taskModeEnabled(options)
@@ -609,6 +680,7 @@ export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) 
               pc_event_block: '',
             },
           },
+          ...(attachments.length === 0 ? [] : [attachmentBlock(attachments)]),
         ],
       },
     ],

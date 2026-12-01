@@ -47,7 +47,8 @@ import {
   loadDoubaoCredentials,
   type DoubaoCredentials,
 } from './doubao-auth.ts'
-import { chat, DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure, isRetryableFailure, type ChatRequestOptions, type DoubaoErrorKind, type DoubaoImage } from './doubao-upstream.ts'
+import { chat, DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure, isRetryableFailure, type ChatRequestOptions, type DoubaoAttachment, type DoubaoErrorKind, type DoubaoImage } from './doubao-upstream.ts'
+import { parseDataUrl, uploadImage } from './doubao-upload.ts'
 import { fetchQuota, findWindow, millisUntilReset } from './doubao-quota.ts'
 import {
   DOUBAO_IMAGE_MODEL_ID,
@@ -404,11 +405,45 @@ function markdownSafeUrl(raw: string): string {
 }
 
 /**
+ * The images in one pi-ai message, in order.
+ *
+ * pi-ai delivers an attached picture as `image_url` with a data URL (see the
+ * OpenAI-completions adapter upstream); anything else here is not an image we
+ * can upload, and dropping it silently is exactly the bug this exists to fix —
+ * so an unreadable image block is reported by the caller, not skipped.
+ */
+function collectImages(content: unknown): Array<{ bytes: Buffer; mime: string; name: string }> {
+  if (!Array.isArray(content)) return []
+  const found: Array<{ bytes: Buffer; mime: string; name: string }> = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    const record = block as { type?: string; image_url?: { url?: string } | string }
+    if (record.type !== 'image_url') continue
+    const url = typeof record.image_url === 'string' ? record.image_url : record.image_url?.url
+    const parsed = typeof url === 'string' ? parseDataUrl(url) : undefined
+    // A remote `http(s)` image URL is a shape Doubao's attachment block cannot
+    // take: it needs uploaded bytes, and fetching a URL the model was given is a
+    // network fetch we will not do on the user's behalf.
+    if (parsed === undefined || !parsed.mime.startsWith('image/')) {
+      throw new DoubaoUpstreamError(
+        '图片上传失败：无法读取消息里的图片（只支持内联的 data URL 形式），请重新附上图片再发送。',
+      )
+    }
+    found.push({
+      bytes: parsed.bytes,
+      mime: parsed.mime,
+      name: 'image.' + (parsed.mime === 'image/jpeg' ? 'jpeg' : parsed.mime.slice('image/'.length)),
+    })
+  }
+  return found
+}
+
+/**
  * Flatten pi-ai's content shapes (string | block array) into plain text.
  *
- * Doubao's endpoint takes one `text_block`, so multimodal blocks are not
- * forwarded: this provider advertises text-only input and the adapter never
- * offers anything else.
+ * Images never become text — they travel as their own 10052 block (see
+ * `buildChatBody`); this only drops them from the prompt so the text block keeps
+ * exactly the wording the user typed.
  */
 function flattenContent(content: unknown): string {
   if (typeof content === 'string') return content
@@ -1309,6 +1344,31 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // Both chat paths share this: an abort reaches the upstream socket, and
       // a stream that stops sending is given up on instead of held forever.
       const { signal, onActivity, clientGone } = createRequestLifecycle(res)
+      // ---- image upload -------------------------------------------------
+      //
+      // Attached pictures are uploaded BEFORE the prompt is assembled, so a
+      // failure here fails the whole turn with a reason the user can act on.
+      // Never fall through with the image dropped: the model would answer about
+      // a picture it never received, which reads as "the model ignored my image"
+      // and is indistinguishable from a bug we would never see.
+      //
+      // Every image in the transcript is uploaded, not just the newest one: the
+      // host resends the whole thread, and a picture from turn 1 is still part of
+      // what this turn is asking about.
+      const images = fitted.messages.flatMap((message) => collectImages(message.content))
+      let attachments: DoubaoAttachment[] = []
+      if (images.length > 0) {
+        const uploaded: DoubaoAttachment[] = []
+        try {
+          for (const image of images) {
+            uploaded.push(await uploadImage(image, { credentials, signal }))
+          }
+        } catch (error) {
+          writeFailure(res, error)
+          return
+        }
+        attachments = uploaded
+      }
 
       const upstreamOptions = {
         ...selectedOptions,
@@ -1321,6 +1381,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
         // this request DECLARED. Without this the bridge sees an empty list and
         // every task-mode file operation has to be refused.
         ...parsed.tools === undefined ? {} : { declaredTools: parsed.tools },
+        ...(attachments.length === 0 ? {} : { attachments }),
         ...isContinuationTurn ? { conversationId: known.conversationId, continueConversation: true } : {},
       }
       /** Record the thread id the server handed back, for the next turn. */
