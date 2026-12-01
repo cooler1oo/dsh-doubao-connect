@@ -24,14 +24,14 @@ import { readFileSync } from 'node:fs'
  * `need_deep_think = 10000 + level` plus `ext.use_deep_think`. See
  * {@link DOUBAO_REASONING_LEVELS} for which levels are verified.
  *
- * @module dsh-connect-doubao/catalog
+ * @module dsh-doubao-connect/catalog
  */
 
 /** Provider route id this bundle owns. */
-export const DOUBAO_PROVIDER = 'doubao'
+export const DOUBAO_PROVIDER = 'dsh-doubao-connect'
 
 /** Shown in the DSH model picker. */
-export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao）'
+export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao Connect）'
 
 /**
  * How much context a Doubao conversation holds, in tokens.
@@ -325,6 +325,18 @@ export interface DoubaoModelInfo {
   /** True when the model runs in 「工作任务」 (`mode_id: "3"`, `agent_mode: 1`) mode. */
   taskMode?: boolean
   /**
+   * Whether this model reads images, i.e. what goes into pi-ai's `input`.
+   *
+   * NOT "the app shows an attachment button": the app shows it for every entry.
+   * This flag is a per-model capability claim, and declaring it on a model that
+   * cannot see the picture would make an uploaded image look silently ignored —
+   * the exact failure this ticket exists to remove. Only the chat-mode entries
+   * carry it; the 「工作任务」 routes go through a different agent channel whose
+   * image handling was never measured, and the image alias PRODUCES pictures
+   * rather than reading them.
+   */
+  image?: boolean
+  /**
    * Billing-multiplier tag exactly as the client menu renders it ("0.65x"), or
    * a campaign label ("限时优惠 0.01x").
    *
@@ -391,8 +403,8 @@ export const DOUBAO_MODELS: readonly DoubaoModelInfo[] = [
   // frames carried no 10040 container, while the same request on 2.1 Pro flipped
   // to `thinking: true`. Declaring `reasoning: false` is therefore what makes the
   // picker honest — it stops offering 低/中/高 on a route that cannot think.
-  { id: '0', name: '豆包 快速', reasoning: false },
-  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true },
+  { id: '0', name: '豆包 快速', reasoning: false, image: true },
+  { id: '3', name: '豆包 2.1 Turbo', badge: '专家', reasoning: true, image: true },
   { id: 'seed-lite-7b', name: '豆包 2.1 Lite', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true },
   { id: '9', name: '自动', badge: '工作任务', reasoning: true, taskMode: true },
@@ -481,6 +493,18 @@ export function supportsReasoning(id: string): boolean {
 }
 
 /**
+ * What a model accepts as input, in the shape both pi-ai's `input` and the
+ * host's discovery descriptor want.
+ *
+ * One expression, because the picker (discovery) and the request side
+ * (`toPiModel`) must never disagree: declaring `image` in one place and not the
+ * other shows an attachment button for a picture the request then drops.
+ */
+export function inputModalitiesOf(model: DoubaoModelInfo): ('text' | 'image')[] {
+  return model.image === true ? ['text', 'image'] : ['text']
+}
+
+/**
  * Publish the catalog as pi-ai model descriptors.
  *
  * `models` defaults to the static list but is normally the DISCOVERED one — the
@@ -495,9 +519,9 @@ export function discoverDoubaoModels(
     name: model.badge === undefined ? model.name : `${model.name} · ${model.badge}`,
     contextWindow: DOUBAO_CONTEXT_WINDOW,
     maxTokens: DOUBAO_MAX_TOKENS,
-    // Text-only: this route sends one Doubao text_block and never forwards
-    // image parts, so advertising otherwise would be a lie the picker honours.
-    inputModalities: ['text'],
+    // The 生图 alias PRODUCES pictures and the 「工作任务」 routes were never
+    // measured reading one, so neither declares image.
+    inputModalities: inputModalitiesOf(model),
     reasoning: model.reasoning,
   }))
 }
@@ -509,13 +533,13 @@ export function discoverDoubaoModels(
  * restriction — but it still only decides WHICH ENTRIES APPEAR IN DSH's MODEL
  * PICKER; the per-request choice is made by the DSH session, not here.
  *
- * `undefined` (never configured) serves the whole catalog: a first-run install
- * must show its models. Ids that no longer exist are dropped.
+ * `undefined` or empty (never configured) serves the whole catalog: a first-run
+ * install must show its models. Ids that no longer exist are dropped.
  *
- * A model DISCOVERED after the user last saved is kept even when it is not in
- * their tick list — otherwise a new Doubao release would be invisible until the
- * user thought to reopen the card and re-save, which is exactly the staleness
- * this path exists to remove.
+ * A model DISCOVERED after the user last saved is NOT auto-enabled: it is absent
+ * from this list and marked 「新」 in the card (`isNew`), so the user ticks it
+ * deliberately. Auto-enabling it would make the tick list advisory — that was
+ * the bug this replaced.
  */
 export function enabledModelsOf(
   enabledIds: string[] | undefined,
@@ -523,8 +547,7 @@ export function enabledModelsOf(
 ): DoubaoModelInfo[] {
   if (enabledIds === undefined || enabledIds.length === 0) return [...models]
   const wanted = new Set(enabledIds)
-  const known = new Set(DOUBAO_MODELS.map((model) => model.id))
-  return models.filter((model) => wanted.has(model.id) || !known.has(model.id))
+  return models.filter((model) => wanted.has(model.id))
 }
 
 /** One catalog entry as the card's checklist consumes it. */
@@ -538,6 +561,8 @@ export interface DoubaoCatalogEntry {
   rate: DoubaoModelRate | null
   /** Reasoning-effort levels this model offers. */
   reasoningLevels: Array<{ id: string; name: string; level: number; verified: boolean }>
+  /** True when the client discovered it after this release shipped (no static entry). */
+  isNew: boolean
 }
 
 export function doubaoCatalogEntries(
@@ -548,6 +573,9 @@ export function doubaoCatalogEntries(
     name: model.name,
     badge: model.badge ?? null,
     rate: model.rate ?? null,
+    // Discovered models are absent from the picker until ticked, so the card has
+    // to say why they are not there — otherwise they read as a failed refresh.
+    isNew: !isKnownModelId(model.id),
     // Empty for a no-CoT route. Advertising 低/中/高 here while the DSH picker
     // hides them would make the card and the picker disagree about the same
     // model, and the card is the one a user checks first.

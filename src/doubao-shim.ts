@@ -31,12 +31,15 @@ import { join } from 'node:path'
  *   入站加固层的做法（loopback 绑定、Host/Origin 校验、常量时间 bearer 比对、
  *   JSON content-type 强制、body 上限）由该项目确立，本文件原样复用其安全策略。
  *
- * @module dsh-connect-doubao/shim
+ * @module dsh-doubao-connect/shim
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   ConversationStore,
+  PURPOSE_HEADER,
+  SESSION_HEADER,
+  TITLE_PURPOSE,
   continuationDelta,
   isContinuation,
   sessionKeyOf,
@@ -47,7 +50,8 @@ import {
   loadDoubaoCredentials,
   type DoubaoCredentials,
 } from './doubao-auth.ts'
-import { chat, DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure, isRetryableFailure, type ChatRequestOptions, type DoubaoErrorKind, type DoubaoImage } from './doubao-upstream.ts'
+import { chat, DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure, isRetryableFailure, type ChatRequestOptions, type DoubaoAttachment, type DoubaoErrorKind, type DoubaoImage } from './doubao-upstream.ts'
+import { parseDataUrl, uploadImage, type PendingImage } from './doubao-upload.ts'
 import { fetchQuota, findWindow, millisUntilReset } from './doubao-quota.ts'
 import {
   DOUBAO_IMAGE_MODEL_ID,
@@ -112,6 +116,19 @@ function originIsLoopback(origin: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * One header's value, or undefined.
+ *
+ * node:http types every header as `string | string[]`: a repeated header arrives
+ * as an array, and an array would silently become "a,b" in a template literal —
+ * for the session id that means one DSH session keyed onto a fabricated thread.
+ * A repeated header is therefore treated as absent.
+ */
+function singleHeader(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name]
+  return typeof value === 'string' ? value : undefined
 }
 
 /** Chat-completion POSTs must carry a JSON body type (simple-request CSRF drops here). */
@@ -293,7 +310,7 @@ export function requestOptions(
    * with `need_deep_think: 0`. Without this the picker's 低/中/高 is a control
    * that changes nothing — which is exactly what it looked like.
    *
-   * `DSH_DOUBAO_DEEP_THINK=0` turns it back off, for the one case worth
+   * `DSH_DOUBAO_CONNECT_DEEP_THINK=0` turns it back off, for the one case worth
    * debugging that way: a thinking turn whose first token arrives much later.
    *
    * 「工作任务」 models are deliberately left UNSET rather than sent `true`:
@@ -323,7 +340,7 @@ export function requestOptions(
     : {
         deepThink: parsed.reasoning_effort === 'off'
           ? false
-          : process.env.DSH_DOUBAO_DEEP_THINK !== '0',
+          : process.env.DSH_DOUBAO_CONNECT_DEEP_THINK !== '0',
       }
   return {
     ...think,
@@ -361,7 +378,7 @@ export function imageMarkdown(images: readonly DoubaoImage[]): string {
  */
 export async function imageMarkdownLocal(images: readonly DoubaoImage[]): Promise<string> {
   if (images.length === 0) return ''
-  const dir = join(homedir(), '.dsh', 'doubao-images')
+  const dir = join(homedir(), '.dsh', 'dsh-doubao-connect-images')
   const parts: string[] = []
   for (const [i, image] of images.entries()) {
     const fallback = `![豆包生图 ${i + 1}](${markdownSafeUrl(image.url)})`
@@ -404,11 +421,41 @@ function markdownSafeUrl(raw: string): string {
 }
 
 /**
+ * The images in one pi-ai message, in order.
+ *
+ * pi-ai delivers an attached picture as `image_url` with a data URL (see the
+ * OpenAI-completions adapter upstream); anything else here is not an image we
+ * can upload, and dropping it silently is exactly the bug this exists to fix —
+ * so an unreadable image block is reported by the caller, not skipped.
+ */
+function collectImages(content: unknown): PendingImage[] {
+  if (!Array.isArray(content)) return []
+  const found: PendingImage[] = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    const record = block as { type?: string; image_url?: { url?: string } | string }
+    if (record.type !== 'image_url') continue
+    const url = typeof record.image_url === 'string' ? record.image_url : record.image_url?.url
+    const parsed = typeof url === 'string' ? parseDataUrl(url) : undefined
+    // A remote `http(s)` image URL is a shape Doubao's attachment block cannot
+    // take: it needs uploaded bytes, and fetching a URL the model was given is a
+    // network fetch we will not do on the user's behalf.
+    if (parsed === undefined || !parsed.mime.startsWith('image/')) {
+      throw new DoubaoUpstreamError(
+        '图片上传失败：无法读取消息里的图片（只支持内联的 data URL 形式），请重新附上图片再发送。',
+      )
+    }
+    found.push({ bytes: parsed.bytes, mime: parsed.mime })
+  }
+  return found
+}
+
+/**
  * Flatten pi-ai's content shapes (string | block array) into plain text.
  *
- * Doubao's endpoint takes one `text_block`, so multimodal blocks are not
- * forwarded: this provider advertises text-only input and the adapter never
- * offers anything else.
+ * Images never become text — they travel as their own 10052 block (see
+ * `buildChatBody`); this only drops them from the prompt so the text block keeps
+ * exactly the wording the user typed.
  */
 function flattenContent(content: unknown): string {
   if (typeof content === 'string') return content
@@ -1229,7 +1276,18 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // this turn adds. A continuation sends only that delta plus the id the
       // server issued last time; anything uncertain starts a new conversation,
       // which is the previous behaviour and never worse.
-      const sessionKey = sessionKeyOf(parsed.messages)
+      // The Host names the session on every request; that name, not the
+      // transcript's opening, is what keeps one DSH session on one Doubao
+      // thread. It stays local: the shim only hashes it into a key.
+      const hostSessionId = singleHeader(req, SESSION_HEADER)
+      // The host's title provider reuses the main session id, so a key here would
+      // continue (and then be continued by) the user's real thread — the title
+      // prompt would end up inside their conversation. No key = standalone turn
+      // that is never remembered. Other purposes are left alone.
+      const purpose = singleHeader(req, PURPOSE_HEADER)
+      const sessionKey = purpose === TITLE_PURPOSE
+        ? undefined
+        : sessionKeyOf(parsed.messages, hostSessionId)
       const known = sessions.get(sessionKey)
       // Image turns run standalone under `imageGen`; reusing a prior text or task
       // conversationId carries old mode/refusal context and causes text replies.
@@ -1289,7 +1347,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // Diagnosis for "why did it answer something unrelated": the prompt is the
       // only thing we control, so being able to see exactly what went upstream is
       // the difference between debugging and guessing.
-      if (process.env.DSH_DOUBAO_DEBUG_PROMPT === '1') {
+      if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PROMPT === '1') {
         const raw = JSON.stringify((parsed.messages ?? []).map((m) => ({
           r: m.role,
           t: flattenContent(m.content).slice(0, 200),
@@ -1299,7 +1357,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
           + `RAW=${raw}\n${prompt.slice(0, 2000)}\n---\n`
         process.stderr.write(line)
         try {
-          appendFileSync(join(homedir(), '.dsh', 'doubao-prompt.log'), line)
+          appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-prompt.log'), line)
         } catch {
           /* diagnostics must never break the request */
         }
@@ -1309,6 +1367,25 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       // Both chat paths share this: an abort reaches the upstream socket, and
       // a stream that stops sending is given up on instead of held forever.
       const { signal, onActivity, clientGone } = createRequestLifecycle(res)
+      // ---- image upload -------------------------------------------------
+      //
+      // Attached pictures are uploaded BEFORE the prompt is assembled, so a
+      // failure here fails the whole turn with a reason the user can act on.
+      // Never fall through with the image dropped: the model would answer about
+      // a picture it never received, which reads as "the model ignored my image"
+      // and is indistinguishable from a bug we would never see.
+      //
+      // Every image in the transcript is uploaded, not just the newest one: the
+      // host resends the whole thread, and a picture from turn 1 is still part of
+      // what this turn is asking about.
+      //
+      // shortcut: 历史里的图片每轮都会重新上传一遍（没有跨轮缓存），一轮里每张图
+      // 约 1 次四步链路；upgrade: 长会话带图变慢时，按 md5 做进程内缓存。
+      const images = fitted.messages.flatMap((message) => collectImages(message.content))
+      const attachments: DoubaoAttachment[] = []
+      for (const image of images) {
+        attachments.push(await uploadImage(image, { credentials, signal }))
+      }
 
       const upstreamOptions = {
         ...selectedOptions,
@@ -1321,6 +1398,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
         // this request DECLARED. Without this the bridge sees an empty list and
         // every task-mode file operation has to be refused.
         ...parsed.tools === undefined ? {} : { declaredTools: parsed.tools },
+        ...(attachments.length === 0 ? {} : { attachments }),
         ...isContinuationTurn ? { conversationId: known.conversationId, continueConversation: true } : {},
       }
       /** Record the thread id the server handed back, for the next turn. */
@@ -1331,7 +1409,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
       }
       // Diagnosis without a debugger: which path this turn took, how much text
       // went upstream, and whether a thread id was reused. Never logs content.
-      if (process.env.DSH_DOUBAO_DEBUG_PLAN === '1') {
+      if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PLAN === '1') {
         process.stderr.write(
           `[plan] continuation=${isContinuationTurn} ` +
           `messages=${parsed.messages?.length ?? 0} ` +

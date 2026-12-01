@@ -133,7 +133,7 @@ let warnedMissingFingerprint = false
 function browserFingerprint(): DoubaoBrowserFingerprint | null {
   if (cachedBrowserFingerprint !== undefined) return cachedBrowserFingerprint
   try {
-    const path = join(homedir(), '.dsh', 'doubao-browser-fingerprint.json')
+    const path = join(homedir(), '.dsh', 'dsh-doubao-connect-browser-fingerprint.json')
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as DoubaoBrowserFingerprint
     cachedBrowserFingerprint = parsed && typeof parsed === 'object' ? parsed : null
   } catch {
@@ -224,6 +224,25 @@ export interface DoubaoUpstreamTelemetry {
 }
 
 /** One generated image from a creation block (`block_type: 2074`). */
+/**
+ * One uploaded image, as the completion's 10052 attachment block carries it.
+ *
+ * Field names are the captured ones (docs/design-decisions.md D5 step 4), not
+ * a rename of our own: the server matches them exactly.
+ */
+export interface DoubaoAttachment {
+  /** Ties the block to the pre_handle uplink entity; generated locally. */
+  identifier: string
+  /** Original file name, shown to the model and in the transcript. */
+  name: string
+  /** Object key, `tos-cn-i-<service>/<hash>.<ext>`. */
+  uri: string
+  width: number
+  height: number
+  /** Without the dot (`png`, `jpeg`, `webp`). */
+  format: string
+}
+
 export interface DoubaoImage {
   /** Server task id for this creation. */
   taskId?: string
@@ -371,7 +390,7 @@ export interface ChatRequestOptions {
    * server treat the turn as a task (the client's `is_general_task` check is
    * `!!ext.general_task_param`); `agent_mode` stays 1.
    *
-   * Set `DSH_DOUBAO_TASK=0` in the host environment to fall back to plain chat
+   * Set `DSH_DOUBAO_CONNECT_TASK=0` in the host environment to fall back to plain chat
    * without a rebuild — the escape hatch for a server-side rejection.
    */
   taskMode?: boolean
@@ -398,11 +417,19 @@ export interface ChatRequestOptions {
    * Directory the task declares as its workspace.
    *
    * The cloud plans against these paths, so they must be real on THIS machine.
-   * Defaults to `DSH_DOUBAO_WORKSPACE`, then `process.cwd()`.
+   * Defaults to `DSH_DOUBAO_CONNECT_WORKSPACE`, then `process.cwd()`.
    */
   workspace?: string
   /** DSH functions declared on this request; never expanded to undeclared tools. */
   declaredTools?: readonly InboundTool[]
+  /**
+   * Images already uploaded for this turn (see `doubao-upload.ts`).
+   *
+   * Each one becomes an attachment inside the message's 10052 block. Empty or
+   * absent leaves the body byte-identical to the text-only request the rest of
+   * the suite pins.
+   */
+  attachments?: readonly DoubaoAttachment[]
 }
 
 /* ------------------------------------------------------------------ *
@@ -423,13 +450,13 @@ export function taskModeEnabled(options: ChatRequestOptions): boolean {
   // Selecting a 「工作任务」 model (2.1 Lite = seed-lite-7b, 2.1 Pro = 5, 自动 = 9)
   // automatically switches the turn into task mode (mode_id: "3", agent_mode: 1).
   if (isTaskModel(options.modelKey)) return true
-  const flag = process.env.DSH_DOUBAO_TASK
+  const flag = process.env.DSH_DOUBAO_CONNECT_TASK
   return flag === undefined ? false : /^(1|true|on|yes)$/i.test(flag.trim())
 }
 
 /** The directory this machine declares to the task runtime. */
 export function taskWorkspaceOf(options: ChatRequestOptions): string {
-  return options.workspace ?? process.env.DSH_DOUBAO_WORKSPACE ?? process.cwd()
+  return options.workspace ?? process.env.DSH_DOUBAO_CONNECT_WORKSPACE ?? process.cwd()
 }
 
 /**
@@ -459,7 +486,7 @@ export function buildGeneralTaskParam(
 ): Record<string, unknown> {
   const userData = findDoubaoUserDataDir()
   const agentWorkspace = userData === undefined
-    ? join(tmpdir(), 'dsh-doubao-agent-workspace')
+    ? join(tmpdir(), 'dsh-doubao-connect-agent-workspace')
     : join(userData, 'Default', '.doubao', 'agent_mode', 'workspace')
   return {
     thread_local_message_id: [localMessageId],
@@ -528,8 +555,52 @@ export function withImagePrefix(prompt: string, options: ChatRequestOptions = {}
   return `生成图片：${prompt}`
 }
 
+/**
+ * The 10052 attachment block: one entry per uploaded image.
+ *
+ * Shape transcribed from the captured request (docs/design-decisions.md D5 step
+ * 4) — every literal here (`type: 1` for an image, the parse/review/upload
+ * status triple, `progress: 100`) is the client's value, not a default of ours.
+ */
+function attachmentBlock(attachments: readonly DoubaoAttachment[]) {
+  return {
+    block_type: 10052,
+    block_id: randomUUID(),
+    parent_id: '',
+    meta_info: [],
+    extra_info: {},
+    append_fields: [],
+    content: {
+      attachment_block: {
+        attachments: attachments.map((attachment) => ({
+          type: 1,
+          identifier: attachment.identifier,
+          image: {
+            name: attachment.name,
+            uri: attachment.uri,
+            image_ori: {
+              url: '',
+              width: attachment.width,
+              height: attachment.height,
+              format: attachment.format,
+              url_formats: {},
+            },
+          },
+          parse_state: 0,
+          review_state: 1,
+          upload_status: 1,
+          progress: 100,
+          src: '',
+        })),
+      },
+      pc_event_block: '',
+    },
+  }
+}
+
 export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) {
   prompt = withImagePrefix(prompt, options)
+  const attachments = options.attachments ?? []
   const model = findDoubaoModel(options.modelKey)
   const level = findReasoningLevel(options.reasoningLevel)
   const task = taskModeEnabled(options)
@@ -542,13 +613,13 @@ export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) 
    *
    * The captured ordinary turn sends `need_deep_think: 0`; the client's 深度思考
    * switch is what turns this on, and the value it sends there has NOT been
-   * captured yet. `DSH_DOUBAO_DEEP_THINK=1` reproduces the old 10000+level shape
+   * captured yet. `DSH_DOUBAO_CONNECT_DEEP_THINK=1` reproduces the old 10000+level shape
    * so the resulting stream can be inspected.
    *
    * In 「工作任务」 mode (`seed-lite-7b`, `5`, `9`), captured requests send `10001`.
    */
   const deepThink = options.deepThink === true ||
-    (options.deepThink === undefined && process.env.DSH_DOUBAO_DEEP_THINK === '1')
+    (options.deepThink === undefined && process.env.DSH_DOUBAO_CONNECT_DEEP_THINK === '1')
   const needDeepThink = taskModelSelected && options.deepThink === undefined
     ? 10001
     : needDeepThinkValue(deepThink)
@@ -570,7 +641,7 @@ export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) 
    */
   // Grouped by whether this turn is a 工作任务, not by whether the id is a catalog
   // entry: a discovered task model needs mode_id "3" exactly like 2.1 Pro does.
-  const modeId = (process.env.DSH_DOUBAO_MODE_ID ?? '').trim() || (task ? '3' : '1')
+  const modeId = (process.env.DSH_DOUBAO_CONNECT_MODE_ID ?? '').trim() || (task ? '3' : '1')
   /**
    * The client's own default for `general_task_param` on an ordinary turn.
    *
@@ -609,6 +680,7 @@ export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) 
               pc_event_block: '',
             },
           },
+          ...(attachments.length === 0 ? [] : [attachmentBlock(attachments)]),
         ],
       },
     ],
@@ -1206,7 +1278,7 @@ export async function applyTaskBookkeeping(
   input: Record<string, unknown>,
   workspaceRoot?: string,
 ): Promise<{ ok: boolean; message: string }> {
-  const root = workspaceRoot ?? process.env.DSH_DOUBAO_WORKSPACE ?? process.cwd()
+  const root = workspaceRoot ?? process.env.DSH_DOUBAO_CONNECT_WORKSPACE ?? process.cwd()
   const operations = Array.isArray(input.operations) ? input.operations : []
   if (operations.length === 0) return { ok: true, message: 'no operations' }
   const resolveInside = (value: unknown): string | undefined => {
@@ -1372,7 +1444,7 @@ async function runToolLocalResponder(
             + ' reason=' + (mapped.reason ?? '(none)') + '\n'
           process.stderr.write(line)
           try {
-            appendFileSync(join(homedir(), '.dsh', 'doubao-task.log'), line)
+            appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-task.log'), line)
           } catch {
             /* diagnostics must never break the request */
           }
@@ -1474,7 +1546,7 @@ async function streamOnce(
   // identity is the mismatch that invites 710022004, and the fix is one command.
   if (!isTask && identity === null && !warnedMissingFingerprint) {
     warnedMissingFingerprint = true
-    process.stderr.write('[identity] no web fingerprint; sending with the desktop identity — run: dsh-connect-doubao-doctor --fingerprint\n')
+    process.stderr.write('[identity] no web fingerprint; sending with the desktop identity — run: dsh-doubao-connect-doctor --fingerprint\n')
   }
   const url = buildQueryUrl(CHAT_ENDPOINT, msToken, identity)
   const headers = buildHeaders(credentials, { 'content-type': 'application/json' }, identity)
@@ -1594,8 +1666,8 @@ function envDuration(name: string, fallback: number): number {
 }
 
 function riskStatePath(): string {
-  return process.env.DSH_DOUBAO_RISK_STATE_PATH
-    ?? join(homedir(), '.dsh', 'doubao-risk-circuit.json')
+  return process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH
+    ?? join(homedir(), '.dsh', 'dsh-doubao-connect-risk-circuit.json')
 }
 
 function readRiskState(): RiskCircuitState | undefined {
@@ -1626,7 +1698,7 @@ function enforceRiskCircuit(): void {
 
 function openRiskCircuit(error: unknown): void {
   if (!(error instanceof DoubaoUpstreamError) || error.code !== CODE_RATE_LIMITED) return
-  const cooldownMs = envDuration('DSH_DOUBAO_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS)
+  const cooldownMs = envDuration('DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS)
   if (cooldownMs <= 0) return
   const path = riskStatePath()
   const until = Date.now() + cooldownMs
@@ -1670,7 +1742,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 async function runNodeCall<T>(call: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const execute = async (): Promise<T> => {
     enforceRiskCircuit()
-    const interval = envDuration('DSH_DOUBAO_MIN_INTERVAL_MS', DEFAULT_NODE_INTERVAL_MS)
+    const interval = envDuration('DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS', DEFAULT_NODE_INTERVAL_MS)
     const waitMs = Math.max(0, lastNodeAttemptAt + interval - Date.now())
     if (waitMs > 0) {
       process.stderr.write(`[throttle] waiting ${waitMs}ms before the next Node request\n`)
@@ -1759,7 +1831,7 @@ export async function streamChat(
       && !taskModeEnabled(options)
       && options.skill === undefined
       && options.modelKey !== DOUBAO_IMAGE_MODEL_ID
-      && process.env.DSH_DOUBAO_BROWSER_RELAY === undefined
+      && process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY === undefined
       && !browserRelayEnabled()
       && browserRelayAvailable()
     if (!recoverable) throw error
@@ -1773,7 +1845,7 @@ export async function streamChat(
       throw isRiskChallengeFailure(relayError)
         ? new DoubaoUpstreamError(
           '豆包风控在两条路径上都要求验证（插件直连与官方页面都被要求过滑块），这是账号级风控，只能由人完成验证。'
-          + '运行 dsh-connect-doubao-doctor --verify 打开官方页面过滑块，再 --resume 解除本地冷却。',
+          + '运行 dsh-doubao-connect-doctor --verify 打开官方页面过滑块，再 --resume 解除本地冷却。',
           CODE_RATE_LIMITED,
           true,
           { kind: 'rate_limited' },
@@ -1988,7 +2060,7 @@ function collectTelemetry(payload: unknown, target: DoubaoUpstreamTelemetry): vo
     if (name) events.add(name)
     // Task mode answers with frames chat mode never emits. Dump them on demand
     // rather than guessing which envelope carries the text.
-    if (process.env.DSH_DOUBAO_DEBUG_FRAMES === '1' && frame.data) {
+    if (process.env.DSH_DOUBAO_CONNECT_DEBUG_FRAMES === '1' && frame.data) {
       process.stderr.write(`[frame ${name || '(none)'}] ${frame.data.slice(0, 1500)}\n`)
     }
     if (name && callbacks?.onEvent) callbacks.onEvent(name)
@@ -2393,7 +2465,7 @@ export function isRetryableFailure(error: unknown): boolean {
 export const DOUBAO_ERROR_HINTS: Readonly<Record<DoubaoErrorKind, string>> = {
   rate_limited:
     '豆包请求触发风控（710022004）—— 这是人机验证（滑块），不是普通限流，插件不会也无法绕过。'
-    + '先对齐网页身份（多数情况就是它引起的）：dsh-connect-doubao-doctor --fingerprint，'
+    + '先对齐网页身份（多数情况就是它引起的）：dsh-doubao-connect-doctor --fingerprint，'
     + '再 --resume 解除本地冷却；仍被要求验证时用 --verify 打开官方页面人工过滑块；'
     + '想彻底避开就用 --relay on 让对话请求走真实浏览器。',
   quota_exhausted:
@@ -2454,7 +2526,7 @@ export function describeDoubaoFailure(error: unknown): string {
     // never sent sends the user to the Doubao web page for a challenge that does
     // not exist; the only useful next step is the local reset.
     if (error.local) {
-      return `${error.message}（如果已经在官方页面完成过人机验证，运行 dsh-connect-doubao-doctor --resume 立即解除本地冷却。）`
+      return `${error.message}（如果已经在官方页面完成过人机验证，运行 dsh-doubao-connect-doctor --resume 立即解除本地冷却。）`
     }
     return `${DOUBAO_ERROR_HINTS[classifyDoubaoFailure(error)]}（${error.message}）`
   }

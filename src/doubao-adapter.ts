@@ -16,15 +16,18 @@
  *   — pi-ai provider 的装配方式（createProvider + openAICompletionsApi +
  *     inert auth plane + 用 shim 的进程内 secret 作为 apiKey）由该项目实现。
  *
- * @module dsh-connect-doubao/adapter
+ * @module dsh-doubao-connect/adapter
  */
 import { createProvider } from '@earendil-works/pi-ai'
-import type { Api, AuthContext, CredentialStore, Model, Provider, ProviderStreams } from '@earendil-works/pi-ai'
+import type { Api, AuthContext, Context, CredentialStore, Message, Model, Provider, ProviderStreams } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { piAiRuntimeInfo } from './pi-ai-runtime.ts'
+import type { PiAiGeneration } from './pi-ai-runtime.ts'
 import type { DoubaoShim } from './doubao-shim.ts'
+import { PURPOSE_HEADER, SESSION_HEADER } from './doubao-session.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
@@ -33,12 +36,129 @@ import {
   DOUBAO_PROVIDER_DISPLAY_NAME,
   DOUBAO_REASONING_LEVELS,
   enabledModelsOf,
+  inputModalitiesOf,
   levelIdOf,
   type DoubaoModelInfo,
 } from './doubao-catalog.ts'
 
 /** Provider idle ceiling while one stream read is outstanding. */
 export const DOUBAO_STREAM_IDLE_TIMEOUT_MS = 300_000
+
+/**
+ * Fold a raw context into the normalized transcript shape pi-ai 1.x consumes.
+ *
+ * pi-ai 1.x folds the system prompt and tool declarations into `messages[0]`
+ * and removes the top-level fields. Doing the same here before calling the
+ * provider API prevents the prompt/tools from being silently dropped. The
+ * operation is idempotent: an already-normalized context has no top-level
+ * prompt/tools and is returned unchanged.
+ */
+export function foldModernContext(context: Context): Context {
+  const prompt = context.systemPrompt
+  const tools = context.tools
+  const hasPrompt = prompt !== undefined && prompt !== ''
+  const hasTools = Array.isArray(tools) && tools.length > 0
+  if (!hasPrompt && !hasTools) return context
+  const system = {
+    role: 'system',
+    content: prompt ?? '',
+    ...(hasTools ? { toolsAdded: tools } : {}),
+    timestamp: 0,
+  } as unknown as Message
+  const { systemPrompt: _prompt, tools: _tools, ...rest } = context as Context & {
+    systemPrompt?: string
+    tools?: Context['tools']
+  }
+  return { ...rest, messages: [system, ...context.messages] } as Context
+}
+
+/**
+ * Split a normalized transcript back into the flat 0.85 context shape.
+ *
+ * Legacy pi-ai reads `systemPrompt`/`tools` from the envelope and does not
+ * understand a `system` message inside `messages` (its token estimator
+ * reads `block.name.length` on the string content and throws). The reverse
+ * conversion is also idempotent: a flat context is returned unchanged.
+ */
+export function adaptLegacyPiAiContext(context: Context): Context {
+  if (context === null || typeof context !== 'object') return context
+  if (context.systemPrompt) return context
+  const messages = Array.isArray(context.messages) ? context.messages : undefined
+  if (messages === undefined) return context
+
+  const systemTexts: string[] = []
+  const rest: Message[] = []
+  const toolState = new Map<string, NonNullable<Context['tools']>[number]>()
+  let sawSystemMessage = false
+  for (const message of messages) {
+    const role = (message as { role?: unknown } | null)?.role
+    if (role !== 'system') {
+      rest.push(message)
+      continue
+    }
+    sawSystemMessage = true
+    const content = (message as { content?: unknown }).content
+    if (typeof content === 'string' && content !== '') systemTexts.push(content)
+    const removed = (message as { toolsRemoved?: unknown }).toolsRemoved
+    if (Array.isArray(removed)) {
+      for (const tool of removed) {
+        const name = (tool as { name?: unknown } | null)?.name
+        if (typeof name === 'string') toolState.delete(name)
+      }
+    }
+    const added = (message as { toolsAdded?: unknown }).toolsAdded
+    if (Array.isArray(added)) {
+      for (const tool of added) {
+        const name = (tool as { name?: unknown } | null)?.name
+        if (typeof name === 'string') toolState.set(name, tool as NonNullable<Context['tools']>[number])
+      }
+    }
+  }
+
+  if (!sawSystemMessage) return context
+  const systemPrompt = systemTexts.length > 0 ? systemTexts.join('\n\n') : undefined
+  const tools = [...toolState.values()]
+  return {
+    ...context,
+    ...systemPrompt === undefined ? {} : { systemPrompt },
+    ...tools.length > 0 ? { tools } : {},
+    messages: rest,
+  }
+}
+
+/**
+ * Present an adapted context as the type the provider API currently expects.
+ *
+ * pi-ai 1.x brands its provider-facing `TranscriptContext` with a unique
+ * symbol, so a plain `Context` fails typecheck with TS2345. This single
+ * helper asserts exactly what the brand protects: the call site has already
+ * performed the normalization the brand stands for. Do not import
+ * `normalizeContext` — it does not exist in 0.85 and would be undefined at
+ * runtime on legacy hosts.
+ */
+export function transcript<T>(context: Context): T {
+  return context as unknown as T
+}
+
+/**
+ * Wrap a provider API so both stream entry points receive a context the
+ * resolved pi-ai generation can consume. Both branches are idempotent.
+ */
+export function withLegacyContext(
+  api: ProviderStreams,
+  generation: PiAiGeneration,
+): ProviderStreams {
+  const prepare = (context: Context): Context =>
+    generation === 'modern' ? foldModernContext(context) : adaptLegacyPiAiContext(context)
+  return {
+    ...api,
+    stream: (model, context, options) =>
+      api.stream(model, transcript<Parameters<typeof api.stream>[1]>(prepare(context)), options),
+    streamSimple: (model, context, options) =>
+      api.streamSimple(model, transcript<Parameters<typeof api.streamSimple>[1]>(prepare(context)), options),
+  }
+}
+
 
 /**
  * Inert pi-ai auth plane.
@@ -53,7 +173,7 @@ const INERT_AUTH: { credentials: CredentialStore; authContext: AuthContext } = {
     async read() { return undefined },
     async list() { return [] },
     async modify() {
-      throw new Error('dsh-connect-doubao: the doubao route has no pi-ai credential lifecycle')
+      throw new Error('dsh-doubao-connect: the doubao route has no pi-ai credential lifecycle')
     },
     async delete() {},
   },
@@ -66,55 +186,60 @@ const INERT_AUTH: { credentials: CredentialStore; authContext: AuthContext } = {
 /** No per-token pricing is knowable for a subscription quota; report zero. */
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const
 
-/** Image-request budgets: this route is text-only, so the caps are inert. */
+/** Image-request budgets: this route is text-only, so the caps are inert.
+ * 0.2.2's resolved profile additionally requires the two count-style fields;
+ * values are deliberately far above the host's 50 so they never constrain a
+ * text-only route. */
 const REQUEST_IMAGE_BUDGETS = {
-  maxRequestImageBytes: 0,
-  requestImagePixelBudget: 0,
-  requestImageMaxBytes: 0,
+  maxRequestImages: 1_000_000,
+  imageOffloadCountQuantum: 1_000_000,
+  maxRequestImageBytes: 20_971_520,
+  requestImagePixelBudget: 4_194_304,
+  requestImageMaxBytes: 1_048_576,
+  maxImageBytes: 1_048_576,
+  requestImageBudgetCount: 14,
 } as const
 
 /**
  * Thinking level map for an entry.
  *
  * The map is a TRANSLATION, not a passthrough: pi-ai spells levels OpenAI's way
- * (`minimal`, `low`, `medium`, `high`) while Doubao publishes only 低 / 中 / 高.
+ * (`low`, `medium`, `high`) while Doubao publishes 低 / 中 / 高 / 极高 / 最高.
  * Doubao's own ids are sent as the values so the shim can hand them straight to
  * `streamChat` without a second lookup — see `toDoubaoLevel` in the shim.
  *
- * Doubao has no "off": the weakest published level is 低, so `off` maps to it
- * rather than to nothing. A model that declares no reasoning pins every level,
- * so the picker cannot request thinking from a route that will not honour it.
+ * Declared rungs only: the picker must offer exactly what the model's menu
+ * offers. Clamping an out-of-range index onto the last rung is what made a
+ * 3-rung model show six options, three of them pointing at the same upstream
+ * value. A rung the model does not declare is `null` (pi-ai's "not offered"),
+ * never a neighbour's ordinal. `minimal` and `off` are not mapped either —
+ * Doubao has no such rungs and pinning them to the weakest one advertised a
+ * setting the model does not have.
  */
 function thinkingLevelMap(info: DoubaoModelInfo): Record<string, string | null> {
-  const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+  const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
   if (!info.reasoning) {
-    return Object.fromEntries([...levels, 'off'].map((level) => [level, null]))
+    return Object.fromEntries(levels.map((level) => [level, null]))
   }
-  // pi-ai only offers a level whose map entry is a string, and `xhigh`/`max` are
-  // offered ONLY when mapped — that pair is how an unsupported rung disappears
-  // from the picker instead of being silently clamped.
-  //
   // The rungs are the MODEL's own, from the client menu: GLM publishes 低/高/最高
-  // (3/5/7) and would answer 中 with whatever it likes, so a shared ladder either
-  // offers levels a model cannot honour or hides ones it can. `minimal` and `off`
-  // collapse onto the model's weakest rung, because Doubao has no "off".
+  // (3/5/7) and would answer 中 with whatever it likes. The nth declared rung
+  // carries the nth pi-ai level, in the menu's order — positional, so the
+  // ordinal sent upstream stays exactly the one the catalog gave.
   const rungs = ladderOf(info)
-  const weakest = levelIdOf(rungs[0]!)
   const pick = (index: number): string | null => {
-    const rung = rungs[Math.min(index, rungs.length - 1)]
-    return rung === undefined ? weakest : levelIdOf(rung)
+    const rung = rungs[index]
+    return rung === undefined ? null : levelIdOf(rung)
   }
   return {
-    minimal: weakest,
+    // Explicit null, not an omitted key: pi-ai reads a MISSING key as "supported"
+    // for every level except xhigh/max, so only null hides an undeclared rung.
+    off: null,
+    minimal: null,
     low: pick(0),
-    medium: rungs.length >= 2 ? pick(1) : null,
-    high: pick(rungs.length - 1),
-    // Only declared when the model actually has the top rungs; pi-ai reads a
-    // `null` as "not offered" and an absent key as "not offered" too, so
-    // omitting them is what keeps a 3-rung model a 3-rung model.
-    ...(rungs.length >= 4 ? { xhigh: pick(3) } : { xhigh: null }),
-    ...(rungs.length >= 5 ? { max: pick(4) } : { max: null }),
-    off: weakest,
+    medium: pick(1),
+    high: pick(2),
+    xhigh: pick(3),
+    max: pick(4),
   }
 }
 
@@ -140,8 +265,14 @@ function ladderOf(info: DoubaoModelInfo): number[] {
   return [...new Set(rungs)]
 }
 
-/** Build one pi-ai model descriptor pointing at the loopback shim. */
-function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): Model<Api> {
+/**
+ * Build one pi-ai model descriptor pointing at the loopback shim.
+ *
+ * Exported for the capability test: `input` is the single switch that decides
+ * whether pi-ai sends an attached picture at all, so it is asserted directly
+ * rather than through DSH's own model list (which does not carry it).
+ */
+export function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): Model<Api> {
   const levels = thinkingLevelMap(info)
   return {
     id: info.id,
@@ -149,7 +280,10 @@ function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: string): 
     api: 'openai-completions',
     provider: providerId,
     baseUrl,
-    input: ['text'],
+    // pi-ai only emits image blocks for a model whose input lists 'image', so this
+    // value IS the switch that makes an attached picture travel at all — and it is
+    // the same expression the picker's discovery row uses.
+    input: inputModalitiesOf(info),
     cost: NO_COST,
     contextWindow: DOUBAO_CONTEXT_WINDOW,
     maxTokens: DOUBAO_MAX_TOKENS,
@@ -257,7 +391,7 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     models: buildModels(),
     // The OpenAI-completions shape is already the shim's contract; the shim
     // forwards the requested model to Doubao as `model_item_key`.
-    api: openAICompletionsApi() as ProviderStreams,
+    api: withLegacyContext(openAICompletionsApi(), piAiRuntimeInfo().generation),
   })
 
   // `getModels` is delegated to a live read so stream dispatch still runs
@@ -268,7 +402,7 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     provider: providerId,
     displayName: providerName,
     streamIdleTimeoutMs: DOUBAO_STREAM_IDLE_TIMEOUT_MS,
-    retryPolicy: resolveRetryPolicy(undefined, 'dsh-connect-doubao retryPolicy'),
+    retryPolicy: resolveRetryPolicy(undefined, 'dsh-doubao-connect retryPolicy'),
     configuredMaxTokens: new Map(),
     // The catalog is static, so no model is known-bad up front. The route must
     // not pre-condemn a model that the shim would serve fine.
@@ -300,6 +434,16 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
 
   const adapter = new PiAiAdapter({
     profiles: () => profiles,
+    // The Harness stamps each call with the session it belongs to; forwarding it
+    // lets the shim keep one Doubao conversation per session instead of guessing
+    // from the transcript's opening. Loopback-only: the shim never forwards it.
+    prepareHeaders: (request, headers) => {
+      if (request.sessionId !== undefined) headers.set(SESSION_HEADER, String(request.sessionId))
+      // The host also says WHY it is calling: the title provider reuses the
+      // session id, so the shim must know not to continue that thread.
+      if (request.purpose !== undefined) headers.set(PURPOSE_HEADER, String(request.purpose))
+      return headers
+    },
     auth: INERT_AUTH,
     // The shim's per-process shared secret becomes the OpenAI apiKey, which
     // pi-ai sends as `Authorization: Bearer`. The shim validates it and never

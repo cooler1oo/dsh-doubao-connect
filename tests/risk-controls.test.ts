@@ -31,24 +31,24 @@ let statePath = ''
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'doubao-risk-controls-'))
   statePath = join(directory, 'circuit.json')
-  process.env.DSH_DOUBAO_BROWSER_RELAY = '0'
-  process.env.DSH_DOUBAO_RISK_STATE_PATH = statePath
-  process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '0'
-  process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
+  process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY = '0'
+  process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH = statePath
+  process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS = '0'
+  process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS = '0'
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
   rmSync(directory, { recursive: true, force: true })
-  delete process.env.DSH_DOUBAO_BROWSER_RELAY
-  delete process.env.DSH_DOUBAO_RISK_STATE_PATH
-  delete process.env.DSH_DOUBAO_RISK_COOLDOWN_MS
-  delete process.env.DSH_DOUBAO_MIN_INTERVAL_MS
+  delete process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY
+  delete process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH
+  delete process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS
+  delete process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS
 })
 
 describe('direct-Node request controls', () => {
   it('serializes calls and waits a conservative interval between them', async () => {
-    process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '25'
+    process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS = '25'
     const times: number[] = []
     vi.stubGlobal('fetch', vi.fn(async () => {
       times.push(Date.now())
@@ -65,7 +65,7 @@ describe('direct-Node request controls', () => {
   })
 
   it('opens a persistent circuit after 710022004 and blocks the next upstream call', async () => {
-    process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '10000'
+    process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS = '10000'
     const fetchMock = vi.fn(async () => new Response(
       frame('STREAM_ERROR', { error_code: 710022004, error_msg: 'rate limit' }),
       { status: 200 },

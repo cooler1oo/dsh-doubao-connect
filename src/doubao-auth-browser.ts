@@ -27,7 +27,7 @@
  * `doubao-auth.ts`, which seals them with DPAPI before anything touches disk.
  * Nothing here logs a value.
  *
- * @module dsh-connect-doubao/auth-browser
+ * @module dsh-doubao-connect/auth-browser
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -41,13 +41,32 @@ const DOUBAO_DOMAIN = /(^|\.)(doubao|bytedance|zijieapi)\.com$/i
 
 /** Where the dedicated Chromium profile lives. Persisted on purpose. */
 export function browserProfileDir(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-profile')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-profile')
 }
-
-const DEFAULT_DEBUG_PORT = 9333
 
 /** Host page for the sign-in. `/chat` is the page that actually mints the jar. */
 const LOGIN_URL = 'https://www.doubao.com/chat/'
+
+/**
+ * Flags every sign-in browser launch shares.
+ *
+ * Extensions stay off: an installed extension that matches all http/https
+ * documents injected scripts into the login page. The profile is kept on purpose —
+ * it carries the device identity across runs.
+ */
+export function loginBrowserArgs(options: { port: number; profile: string }): string[] {
+  return [
+    `--remote-debugging-port=${String(options.port)}`,
+    `--user-data-dir=${options.profile}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-features=Translate',
+    '--disable-extensions',
+    LOGIN_URL,
+  ]
+}
+
+const DEFAULT_DEBUG_PORT = 9333
 
 export interface BrowserLoginOptions {
   /** Overall budget for the user to finish signing in. Default 5 minutes. */
@@ -361,14 +380,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
   const port = await allocateDebugPort()
   let childExited = false
   let spawnError: Error | undefined
-  const child = spawn(exe, [
-    `--remote-debugging-port=${String(port)}`,
-    `--user-data-dir=${profile}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-features=Translate',
-    LOGIN_URL,
-  ], { stdio: 'ignore', detached: false })
+  const child = spawn(exe, loginBrowserArgs({ port, profile }), { stdio: 'ignore', detached: false })
   child.once('exit', () => { childExited = true })
   child.once('error', (error) => { spawnError = error; childExited = true })
 
@@ -502,7 +514,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
  * browser that owns the cookies. These four fields are exactly what the
  * risk-control layer compares: the user agent, the page that issued the call,
  * its client hints, and the full non-secret query (aid / device ids / platform).
- * Persisting them in `~/.dsh/doubao-browser-fingerprint.json` lets the direct
+ * Persisting them in `~/.dsh/dsh-doubao-connect-browser-fingerprint.json` lets the direct
  * path present ONE consistent identity instead of a desktop shell wearing web
  * cookies.
  */
@@ -594,7 +606,7 @@ export function fingerprintFromRequest(
 
 /** Where the captured identity lives. The upstream client reads this file. */
 export function browserFingerprintPath(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-fingerprint.json')
+  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-fingerprint.json')
 }
 
 /** Persist the fingerprint where the upstream client reads it. No credentials. */
@@ -757,13 +769,7 @@ export async function captureBrowserFingerprint(
     if (exe === undefined) return { ok: false, reason: '没找到 Chrome 或 Edge。' }
     const profile = browserProfileDir()
     mkdirSync(profile, { recursive: true })
-    spawned = spawn(exe, [
-      `--remote-debugging-port=${String(port)}`,
-      `--user-data-dir=${profile}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      LOGIN_URL,
-    ], { stdio: 'ignore', detached: false })
+    spawned = spawn(exe, loginBrowserArgs({ port, profile }), { stdio: 'ignore', detached: false })
     say('已打开官方页面，正在读取它自己的请求身份…')
     wsUrl = await waitForChatTarget(port, Math.min(deadline, Date.now() + 20_000))
   } else {

@@ -6,7 +6,7 @@
  * `Translate` is typed against `zh`'s keys, so adding a key to `en` and not to
  * `zh` (or vice versa) is a type error rather than a runtime `undefined`.
  *
- * @module dsh-connect-doubao/client-locales
+ * @module dsh-doubao-connect/client-locales
  */
 
 /** Chinese copy. The key set that defines the contract. */
@@ -50,7 +50,7 @@ export const zh = {
 
   'models.title': '模型',
   'models.enabledCount': '已启用 {count} ↑',
-  'models.routingNote': '清单、倍率、思考档位都直接读自豆包客户端菜单，豆包上新或调价会自动出现，不需要等插件更新。带「工作任务」徽章的条目走任务模式与会员付费额度，插件会自动完成本地指令应答。缓存的档位是蓝图，实线=已在真实请求中验证，虚线=仅菜单声明',
+  'models.routingNote': '清单、倍率、思考档位都直接读自豆包客户端菜单，豆包上新或调价会自动出现，不需要等插件更新。带「工作任务」徽章的条目走任务模式与会员付费额度，插件会把该模式下发的本地命令映射成已声明的 DSH 工具调用。缓存的档位是蓝图，实线=已在真实请求中验证，虚线=仅菜单声明',
   'models.refresh': '刷新',
   'models.refreshing': '刷新中…',
   'models.save': '保存',
@@ -71,10 +71,12 @@ export const zh = {
   'models.levelVerified': '已在真实请求中验证',
   'models.levelUnverified': '客户端菜单声明，尚未在真实请求中验证',
   'models.rateNote': '倍率来自豆包客户端菜单，仅作展示；本插件不参与计费，也无法核对实际扣费',
+  'models.newBadge': '新',
+  'models.newNote': '带「新」的模型是本版本之后豆包新上的，默认不勾选；勾上并保存后才会出现在模型选择器里',
 
   'tools.title': '工作区工具调用',
   'tools.toggle': '让豆包驱动本地工具（读写文件、执行命令）',
-  'tools.note': '豆包接口忽略 OpenAI tools；插件把本次 DSH 工具列表写进提示词，只接受列表内且参数符合常用 schema 的调用。实际读写仍由 DSH 在当前工作区按会话权限执行。默认开启。「工作任务」模型的本地通道暂不支持此方式，请用「对话」模式模型做文件操作。',
+  'tools.note': '豆包接口忽略 OpenAI tools；插件把本次 DSH 工具列表写进提示词，只接受列表内且参数符合常用 schema 的调用。实际读写仍由 DSH 在当前工作区按会话权限执行。默认开启。「工作任务」模式走另一条通道：豆包在服务端下发本地文件命令，插件把它们映射成同一批已声明的 DSH 工具调用，任务模型同样能做文件操作；只桥接能安全对应的操作（读取、写入、编辑、目录/空文件初始化），其余明确报失败。',
   'tools.warning': '开启后，当前 DSH 请求已声明且会话获准的工具可由豆包调用。先核对 DSH 当前工作区和工具权限；本插件不会绕过宿主授权。',
   'tools.enabled': '已开启',
   'tools.disabled': '已关闭',
@@ -184,10 +186,12 @@ export const en: Record<DoubaoCardKey, string> = {
   'models.levelVerified': 'Verified on a real request',
   'models.levelUnverified': 'Declared by the client menu, not yet verified on a request',
   'models.rateNote': 'Multipliers come from the Doubao client menu and are display-only; this plugin does not bill and cannot verify the actual charge',
+  'models.newBadge': 'New',
+  'models.newNote': 'A model marked New arrived after this release and is not ticked by default; tick it and save to make it appear in the model picker',
 
   'tools.title': 'Workspace tool calling',
   'tools.toggle': 'Let Doubao drive local tools (read/write files, run commands)',
-  'tools.note': 'Doubao ignores the OpenAI tools field. This plugin places only the current DSH request tool list in the prompt, then accepts calls only for listed names with matching common argument-schema constraints. DSH still performs the operation in the current workspace under its session permissions; this plugin does not edit files itself. Enabled by default. Doubao work-task models cannot use this DSH tool loop; choose a chat-mode model for file work.',
+  'tools.note': 'Doubao ignores the OpenAI tools field. This plugin places only the current DSH request tool list in the prompt, then accepts calls only for listed names with matching common argument-schema constraints. DSH still performs the operation in the current workspace under its session permissions; this plugin does not edit files itself. Enabled by default. Work-task models take a different path: Doubao dispatches local file commands server-side and the plugin maps them onto the same declared DSH tools, so file work is available there too; only operations that map safely (read, write, edit, directory/empty-file creation) are bridged, and the rest fail loudly.',
   'tools.warning': 'When on, Doubao can call tools declared for this DSH request. Check the current workspace and session permissions first; this plugin does not bypass Harness authorization.',
   'tools.enabled': 'On',
   'tools.disabled': 'Off',

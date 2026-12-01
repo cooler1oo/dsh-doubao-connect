@@ -67,17 +67,17 @@ function stubFetch(make: () => Response | Promise<Response>): void {
 }
 
 beforeEach(() => {
-  process.env.DSH_DOUBAO_BROWSER_RELAY = '0'
-  process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
-  process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '0'
-  process.env.DSH_DOUBAO_RISK_STATE_PATH = join(tmpdir(), 'dsh-doubao-upstream-terminal-no-risk.json')
+  process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY = '0'
+  process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS = '0'
+  process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS = '0'
+  process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH = join(tmpdir(), 'dsh-doubao-upstream-terminal-no-risk.json')
 })
 
 afterEach(() => {
-  delete process.env.DSH_DOUBAO_BROWSER_RELAY
-  delete process.env.DSH_DOUBAO_MIN_INTERVAL_MS
-  delete process.env.DSH_DOUBAO_RISK_COOLDOWN_MS
-  delete process.env.DSH_DOUBAO_RISK_STATE_PATH
+  delete process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY
+  delete process.env.DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS
+  delete process.env.DSH_DOUBAO_CONNECT_RISK_COOLDOWN_MS
+  delete process.env.DSH_DOUBAO_CONNECT_RISK_STATE_PATH
   vi.unstubAllGlobals()
 })
 

@@ -19,10 +19,10 @@ import { fileURLToPath } from 'node:url'
 // path: a hardcoded path makes the script throw ENOENT for anyone who clones the
 // repository anywhere else, which is every consumer of the published package.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const FILE = join(ROOT, 'awesome-dsh-plugin-submission', 'Wahwayhale__dsh-connect-doubao.yml')
+const FILE = join(ROOT, 'awesome-dsh-plugin-submission', 'Wahwayhale__dsh-doubao-connect.yml')
 /** Expected owner/repo. The file NAME must carry it, joined by a DOUBLE underscore. */
 const OWNER = 'Wahwayhale'
-const REPO = 'dsh-connect-doubao'
+const REPO = 'dsh-doubao-connect'
 const raw = readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n')
 
 const checks = []
@@ -114,6 +114,22 @@ ok('file name is <owner>__<repo>.yml (double underscore)',
   fileName === `${OWNER}__${REPO}.yml`, fileName)
 ok('url names the expected repository', url === `https://github.com/${OWNER}/${REPO}`, url)
 ok('name is <owner>/<repo>', name === `${OWNER}/${REPO}`, name)
+
+// Guard against the old repo name creeping back into identity values, or into
+// the repository part of the icon URL. The asset FILE name may legitimately keep
+// the old spelling (it is an upstream asset shipped under that name); only the
+// owner/repo segment must use the new name.
+const oldRepo = 'dsh-connect-doubao'
+const newRepo = REPO
+for (const [key, value] of Object.entries({ url, name })) {
+  ok(`${key} has no old repo name (${oldRepo})`, !value.includes(oldRepo), value)
+}
+const icon = unquote(map.icon ?? '')
+const iconRepo = icon.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\//)
+ok('icon URL points at the expected repository',
+  iconRepo !== null && iconRepo[1] === OWNER && iconRepo[2] === newRepo, icon)
+ok('icon URL repository part has no old repo name',
+  iconRepo !== null && !iconRepo[2].includes(oldRepo), icon)
 
 // --- 5. no placeholders remain -----------------------------------------------
 // Inverted from the previous run: once the owner is known, ANY leftover TODO is

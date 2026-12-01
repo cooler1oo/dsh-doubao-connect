@@ -51,7 +51,7 @@ interface CdpMessage {
 
 function config(): RelayConfig {
   try {
-    const path = join(homedir(), '.dsh', 'doubao-browser-relay.json')
+    const path = join(homedir(), '.dsh', 'dsh-doubao-connect-browser-relay.json')
     return JSON.parse(readFileSync(path, 'utf8')) as RelayConfig
   } catch {
     return {}
@@ -87,8 +87,8 @@ export async function openOfficialChat(port?: number): Promise<string> {
 export function browserRelayEnabled(): boolean {
   // Explicit environment wins over the local file, which also keeps mocked
   // upstream tests isolated from a developer's real browser profile.
-  if (process.env.DSH_DOUBAO_BROWSER_RELAY === '0') return false
-  if (process.env.DSH_DOUBAO_BROWSER_RELAY === '1') return true
+  if (process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY === '0') return false
+  if (process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY === '1') return true
   return config().enabled === true
 }
 
@@ -161,9 +161,9 @@ let relayQueue: Promise<unknown> = Promise.resolve()
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 function debug(message: string): void {
-  if (process.env.DSH_DOUBAO_RELAY_DEBUG !== '1') return
+  if (process.env.DSH_DOUBAO_CONNECT_RELAY_DEBUG !== '1') return
   try {
-    appendFileSync(join(homedir(), '.dsh', 'doubao-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
+    appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
   } catch { /* diagnostics never break a turn */ }
 }
 

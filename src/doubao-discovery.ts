@@ -34,7 +34,7 @@
  * undefined so the caller falls back to the static catalog. A malformed cache
  * must never empty the user's model picker.
  *
- * @module dsh-connect-doubao/discovery
+ * @module dsh-doubao-connect/discovery
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -498,6 +498,10 @@ export function discoverModels(now = Date.now()): DoubaoModelInfo[] | undefined 
         // actually think is a measurement, not a menu property.
         reasoning: supportsReasoning(entry.key),
         ...(taskMode ? { taskMode: true } : {}),
+        // Inherited from the static catalog only: the client menu says nothing
+        // about which entries read images, and guessing would put a capability
+        // claim on a model nobody measured.
+        ...(staticMatch?.image === true ? { image: true } : {}),
         // Both come from the menu, and both are per-model: the multiplier the app
         // shows beside the name, and the ladder it offers for THIS model.
         ...(entry.rate !== undefined ? { rate: entry.rate } : {}),

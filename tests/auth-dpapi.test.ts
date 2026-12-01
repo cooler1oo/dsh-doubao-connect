@@ -20,7 +20,7 @@ const source = readFileSync(new URL('../src/doubao-auth.ts', import.meta.url), '
 
 describe('DPAPI helper process', () => {
   it('never passes the payload through the environment', () => {
-    expect(source).not.toContain('DSH_DOUBAO_DPAPI_BLOB')
+    expect(source).not.toContain('DSH_DOUBAO_CONNECT_DPAPI_BLOB')
     expect(source).not.toContain("DSH_DPAPI_MODE")
   })
 
@@ -55,8 +55,8 @@ describe('the client-cookie path stays removed', () => {
   })
 
   it('keeps no second sealed cache for a client-sourced session', () => {
-    expect(source).not.toContain("'doubao-credentials.dpapi'")
-    expect(source).toContain("'doubao-credentials-browser.dpapi'")
+    expect(source).not.toContain("'dsh-doubao-connect-credentials.dpapi'")
+    expect(source).toContain("'dsh-doubao-connect-credentials-browser.dpapi'")
   })
 
   it('reads the one session it has from the browser sign-in', () => {

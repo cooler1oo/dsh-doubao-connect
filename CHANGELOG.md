@@ -16,7 +16,7 @@
 ### 说明
 
 - 自动降级只对**从未输出过文字**的回合生效，避免重复回答；两条路径都被要求验证时仍会给出「账号级风控」提示并指向 `--verify`。
-- 用户显式设置 `DSH_DOUBAO_BROWSER_RELAY=0` 时不做降级（尊重「我就是要直连」）。
+- 用户显式设置 `DSH_DOUBAO_CONNECT_BROWSER_RELAY=0` 时不做降级（尊重「我就是要直连」）。
 
 ---
 
@@ -25,7 +25,7 @@
 ### 修复
 
 - **「工作任务」与对话统一使用同一套网页身份**：此前任务回合保留写死的桌面身份（`aid=582478`、共享 `device_id`、`SamanthaDoubao/2.31.4` UA 与 `chrome://doubao-chat/` Referer），而会话是网页扫码登录拿到的 —— 这正是风控比对的那处不一致。抓到的网页 query 本身就带 `doubao_pc_version` / `samantha_web=1`，所以"任务属于桌面端"的拆分并没有换来协议安全，只多了一套身份。现在对话、任务回合与 `tool_local` 的 ack/complete 端点全部使用抓取到的网页身份；真机跑通一次任务回合（HTTP 200、无 `710022004`），并加了回归用例锁住两条路径的 URL / UA / Referer 一致。
-- **直连最小间隔 8s → 2s**：早先的 8 秒间隔是在"桌面身份 + 网页 cookie"的错配下面加的，那时每个请求都可能被要求过滑块。抓到网页身份后，一次普通回合的上游耗时实测只有 1.7–4 秒，8 秒间隔反而让**同一回合里的第二个请求**（标题、摘要、重试）白等最多 8 秒。2 秒仍然串行、也比人打下一句慢。需要更保守可设 `DSH_DOUBAO_MIN_INTERVAL_MS`。
+- **直连最小间隔 8s → 2s**：早先的 8 秒间隔是在"桌面身份 + 网页 cookie"的错配下面加的，那时每个请求都可能被要求过滑块。抓到网页身份后，一次普通回合的上游耗时实测只有 1.7–4 秒，8 秒间隔反而让**同一回合里的第二个请求**（标题、摘要、重试）白等最多 8 秒。2 秒仍然串行、也比人打下一句慢。需要更保守可设 `DSH_DOUBAO_CONNECT_MIN_INTERVAL_MS`。
 - **内容审核不再被当成「服务端错误」**：`710022004` 是滑块风控，内容审核是另一回事。此前 `STREAM_ERROR` 里的审核文案、以及以回复正文形式返回的审核提示，都会落进通用的 `upstream` 分类，界面提示「豆包返回了错误响应（不是网络问题，重试通常无效）」——用户会以为是服务端故障，而实际要做的是改表述或申诉。现在单独归类为 `content_blocked`：HTTP 400 + 业务码 `CONTENT_BLOCKED`，不进入重试集，文案指向「换一种表达」与「反馈与举报」。识别规则要求同时命中「涉嫌违反 … 使用规范」「反馈与举报」「长按 / 本条消息」且长度 ≤ 200，避免把**解释这条提示**的正常回答误判成拦截（已有 4 例回归）。
 
 ---
@@ -36,12 +36,12 @@
 
 ### 新增
 
-- **登录即抓取请求身份**：`browserLogin` 在扫码成功的同一个浏览器窗口里记录 `User-Agent` / `Referer` / `sec-ch-ua` / 完整 query（`aid`、`device_id` …），写入 `~/.dsh/doubao-browser-fingerprint.json`。新用户无需任何额外步骤，且身份与其 cookie 天然同源。
+- **登录即抓取请求身份**：`browserLogin` 在扫码成功的同一个浏览器窗口里记录 `User-Agent` / `Referer` / `sec-ch-ua` / 完整 query（`aid`、`device_id` …），写入 `~/.dsh/dsh-doubao-connect-browser-fingerprint.json`。新用户无需任何额外步骤，且身份与其 cookie 天然同源。
 - **`doctor` 新增 `identity` 检查**：身份缺失或仍是桌面端（UA 带 `SamanthaDoubao`）会明确报出并给出修复命令。
-- **`dsh-connect-doubao-doctor --verify`**：用插件自己的浏览器配置（`~/.dsh/doubao-browser-profile`）打开官方页面，由人完成滑块/扫码。插件不会、也不应自动过滑块。
-- **`dsh-connect-doubao-doctor --resume`**：人工验证完成后清除本地风控熔断，下一轮立即真正发请求（否则要等 60 分钟）。
-- **`dsh-connect-doubao-doctor --relay on|off`**：把普通对话切到官方页面中转（真实浏览器自己签名、自己选模型）；任务模式与生图仍走插件自己的通道。开启前会检查浏览器配置档是否已有登录 cookie。
-- **`dsh-connect-doubao-doctor --fingerprint`**：从官方页面截一条真实请求，把它的 `User-Agent` / `Referer` / `sec-ch-ua` / 完整 query（`aid`、`device_id`、`web_id`、`fp` …）写进 `~/.dsh/doubao-browser-fingerprint.json`，让 Node 直连也用**同一个 web 身份**，而不是"网页 cookie + 桌面端伪装"。只 reload 页面取样，不发消息、不消耗额度；`msToken`/`a_bogus`/`web_tab_id` 会被剔除。
+- **`dsh-doubao-connect-doctor --verify`**：用插件自己的浏览器配置（`~/.dsh/dsh-doubao-connect-browser-profile`）打开官方页面，由人完成滑块/扫码。插件不会、也不应自动过滑块。
+- **`dsh-doubao-connect-doctor --resume`**：人工验证完成后清除本地风控熔断，下一轮立即真正发请求（否则要等 60 分钟）。
+- **`dsh-doubao-connect-doctor --relay on|off`**：把普通对话切到官方页面中转（真实浏览器自己签名、自己选模型）；任务模式与生图仍走插件自己的通道。开启前会检查浏览器配置档是否已有登录 cookie。
+- **`dsh-doubao-connect-doctor --fingerprint`**：从官方页面截一条真实请求，把它的 `User-Agent` / `Referer` / `sec-ch-ua` / 完整 query（`aid`、`device_id`、`web_id`、`fp` …）写进 `~/.dsh/dsh-doubao-connect-browser-fingerprint.json`，让 Node 直连也用**同一个 web 身份**，而不是"网页 cookie + 桌面端伪装"。只 reload 页面取样，不发消息、不消耗额度；`msToken`/`a_bogus`/`web_tab_id` 会被剔除。
 
 ### 修复
 
@@ -84,7 +84,7 @@
 ### 修复
 
 - **任务模式死循环**：修复上述记账命令被误转交导致的「工作区未就绪 → 重发 → 再失败」循环。
-- **工具桥接的诊断能力**：映射失败时写入 `~/.dsh/doubao-task.log`，记录命令名、原始 operations、实际声明的工具名与失败原因。此前的失败只给出一句笼统的 `LOCAL_EXECUTION_UNAVAILABLE`，无法定位。
+- **工具桥接的诊断能力**：映射失败时写入 `~/.dsh/dsh-doubao-connect-task.log`，记录命令名、原始 operations、实际声明的工具名与失败原因。此前的失败只给出一句笼统的 `LOCAL_EXECUTION_UNAVAILABLE`，无法定位。
 
 ### 安全边界
 
@@ -170,7 +170,7 @@
 - **DSH 原生 Token 用量与会话统计**（`doubao-tokens` / `doubao-stats` / `DoubaoQuotaCard`）
   - 为 `/v1/chat/completions` 流式（含 `stream_options.include_usage: false` 控制）与非流式响应生成确定性 OpenAI `usage`（满足 DSH `TokenMeter` 4 字符/token 下限要求，多轮 `conversation_id` 续接前缀记入 `prompt_tokens_details.cached_tokens`，思考过程记入 `completion_tokens_details.reasoning_tokens`，兼容模拟工具调用词元统计），直接驱动 DSH 顶部/状态栏 Token 用量与会话统计。
   - 在 `doubao-upstream` 解析任务轮次上游上报的 `context_window_usage`、`tea_tags_time_cost`（`ack_cost_time` / `first_packet_cost_time`）、`finish_time_ms` 与 `finish_reason_chat`。
-  - 新增内存统计收集器 `DoubaoStatsTracker`（最多保留 64 个不透明会话键，不记录提示词/凭据原文）与路由 `GET|POST /plugins/dsh-connect-doubao/stats`（支持带 `x-dsh-doubao-write` 校验头的清零操作），并在插件设置页新增「会话统计与 Token 用量」面板展示请求数、续接数、Token 细分、缓存命中率、平均 TTFT、生成速率（tok/s）及最近一轮上游窗口拆解。
+  - 新增内存统计收集器 `DoubaoStatsTracker`（最多保留 64 个不透明会话键，不记录提示词/凭据原文）与路由 `GET|POST /plugins/dsh-doubao-connect/stats`（支持带 `x-dsh-doubao-write` 校验头的清零操作），并在插件设置页新增「会话统计与 Token 用量」面板展示请求数、续接数、Token 细分、缓存命中率、平均 TTFT、生成速率（tok/s）及最近一轮上游窗口拆解。
 
 ### 修复
 
@@ -288,8 +288,8 @@
 - 生图版本名改为读插件根目录的 `image-models.json`（缺省 Seedream 5.5）。该文件由
   `doubao_imagemodels.py --sync` 从服务端 `get_item_conf` 生成，服务端上新版本后改数据即可，
   不用改代码。
-- 新增 `DSH_DOUBAO_DEBUG_PROMPT=1`：把实际发出的 prompt 与原始 messages 结构打到 stderr，
-  并追加到 `~/.dsh/doubao-prompt.log`。默认关闭。
+- 新增 `DSH_DOUBAO_CONNECT_DEBUG_PROMPT=1`：把实际发出的 prompt 与原始 messages 结构打到 stderr，
+  并追加到 `~/.dsh/dsh-doubao-connect-prompt.log`。默认关闭。
 - 新增测试：无水印变体选择、前缀注入（含幂等与普通对话不受影响）。
 
 ---
@@ -302,22 +302,22 @@
 > 而本插件恰恰是为「客户端正在运行」的账号准备的；读不到就回退到 12 小时前的密封副本，
 > 服务端早已轮换会话，于是每个请求都被上游拒绝，本地状态却还显示「已登录」——用户既看不
 > 出问题也修不了。浏览器扫码没有这个死结：cookie 当场抓到、当场密封，不存在更旧的副本。
-> 已登录的浏览器会话**不受影响**（密封文件名沿用 `doubao-credentials-browser.dpapi`）。
+> 已登录的浏览器会话**不受影响**（密封文件名沿用 `dsh-doubao-connect-credentials-browser.dpapi`）。
 
 ### 破坏性变更
 
 - **登录方式只剩「浏览器扫码登录」** —— 删除 `authMode` 设置项（config schema、自带设置文件、
   路由、卡片单选、中英文案），插件永远读浏览器会话，没有第二个选项可选。
-- **删除 `/plugins/dsh-connect-doubao/profile` 路由与卡片里的「豆包数据目录」整节** ——
+- **删除 `/plugins/dsh-doubao-connect/profile` 路由与卡片里的「豆包数据目录」整节** ——
   客户端 profile 选择器已无意义；保存路由的写入白名单同步去掉 `profileDir`，避免出现
   「写进了磁盘但直到重启才生效」的半截状态。数据目录仍可通过设置文件的 `profileDir`
-  或环境变量 `DSH_DOUBAO_PROFILE` 指定，它现在只用于模型清单缓存与任务模式工作区。
+  或环境变量 `DSH_DOUBAO_CONNECT_PROFILE` 指定，它现在只用于模型清单缓存与任务模式工作区。
 
 ### 移除
 
 - `decryptFromProfile`、`decodeCookiePlaintext`、`decryptCookieValue`、SQLite 读取与
   多 profile 回退（`loadDoubaoCredentials` 不再遍历候选，也不再做 stale-while-error）。
-- 12 小时密封缓存 `~/.dsh/doubao-credentials.dpapi`（`CREDENTIAL_CACHE_FILENAME` /
+- 12 小时密封缓存 `~/.dsh/dsh-doubao-connect-credentials.dpapi`（`CREDENTIAL_CACHE_FILENAME` /
   `saveCredentialCache` / `loadCredentialCache`）。**老版本留下的这个文件不再被读取**，
   可以手工删除；留着也不会被当成登录态。
 
@@ -432,7 +432,7 @@
 - **深度思考内容永远为空** —— 帧处理层把 `onThinking` 回调漏掉了（shim 侧的
   `reasoning_content` 分支早就写好了），开启深度思考时只能看到答案、看不到推理过程。
 - **凭据明文进了子进程环境变量** —— DPAPI 调用把整个会话以 base64 塞进
-  `DSH_DOUBAO_DPAPI_BLOB` 交给 PowerShell，存活了 `Add-Type` 编译那 0.5–1 秒；
+  `DSH_DOUBAO_CONNECT_DPAPI_BLOB` 交给 PowerShell，存活了 `Add-Type` 编译那 0.5–1 秒；
   `...process.env` 还把本机所有 API key 一起带了过去。现在改为 stdin 传入、环境变量走
   白名单，`powershell.exe` 也从 `System32` 绝对路径启动而不是靠 PATH 查找。
 - **一个坏 profile 会让后面所有候选都不再尝试** —— 候选遍历里 `decryptFromProfile` 没有
@@ -512,7 +512,7 @@
 
 - **手动指定豆包数据目录** —— 设置卡片新增「豆包数据目录」一段，带「选择目录…」按钮
   （桌面端弹系统原生文件夹对话框）和「改回自动探测」。装豆包时把数据目录改到 D 盘、
-  或事后手动搬走的人，现在可以自己指路，不用再设环境变量 `DSH_DOUBAO_PROFILE`。
+  或事后手动搬走的人，现在可以自己指路，不用再设环境变量 `DSH_DOUBAO_CONNECT_PROFILE`。
   段落里会显示当前用的是哪个目录，以及探测到的全部候选（带来源：
   `manual` / `env` / `appdata` / `process` / `scan`）。
   - 选中的路径在写入前会校验目录里是否有 `Default\Network\Cookies`，选错当场提示并**拒绝保存**；
@@ -525,7 +525,7 @@
 - **User Data 不在 C 盘就读不到登录信息** —— 凭据查找曾硬编码
   `%LOCALAPPDATA%\Doubao\User Data`，把数据放到 D 盘（安装器提供这个选项，也有人事后手动搬）
   的机器会报 `Doubao user profile not found`，而报错里显示的路径恰恰是用户根本没有的那个。
-  现在改为五层回退：卡片里手动选的目录 → 环境变量 `DSH_DOUBAO_PROFILE` → AppData 候选 →
+  现在改为五层回退：卡片里手动选的目录 → 环境变量 `DSH_DOUBAO_CONNECT_PROFILE` → AppData 候选 →
   运行中客户端的 `--user-data-dir` → 限时扫盘（深度 4、1.5 秒预算、跳过系统目录）。
   顺序按**代价**而非准确度排：常见情况 4 次 `existsSync` 就命中，不会为 0.8 秒的进程探测
   拖慢每次冷启动。返回候选**列表**而非单一路径，因为「复制而非移动」会留下空壳 profile —
@@ -582,9 +582,9 @@
   `保存失败：host did not persist the value`，或看起来保存成功但刷新后回退。
   根因不在 schema：本插件的 fiber 在 DSH 0.2.1 上**永远停在 `state 1`（LOADING）**，
   宿主因此从不给它挂 `runtime.Config`，`describe()` 直接过滤掉命名空间，任何写入都失败于
-  `No configurable plugin entry "dsh-connect-doubao"`。
+  `No configurable plugin entry "dsh-doubao-connect"`。
   **这意味着历史上这个插件的设置一次都没能落盘过，包括手工改 `cordis.patch.yml` 的那些。**
-  现在两个开关改存插件自己的 `~/.dsh/dsh-connect-doubao.settings.json`，
+  现在两个开关改存插件自己的 `~/.dsh/dsh-doubao-connect.settings.json`，
   写入是先写临时文件再原子重命名，读取不依赖任何宿主服务在线。
 - **工具契约导致幻觉** —— 温和措辞的契约下，模型会回「已完成修改：…」但**磁盘根本没动**。
   这是最坏的失败模式：用户以为文件改了。契约已改为硬性规则（第一条回复必须是工具调用、
@@ -598,7 +598,7 @@
 - **User Data 不在 C 盘就读不到登录信息** —— 凭据查找曾硬编码
   `%LOCALAPPDATA%\Doubao\User Data`，把数据放到 D 盘（安装器提供这个选项，也有人事后手动搬）
   的机器会报 `Doubao user profile not found`。现在改为五层回退：设置卡片里手动选的目录 →
-  环境变量 `DSH_DOUBAO_PROFILE` → AppData 候选 → 运行中客户端的 `--user-data-dir` → 限时扫盘。
+  环境变量 `DSH_DOUBAO_CONNECT_PROFILE` → AppData 候选 → 运行中客户端的 `--user-data-dir` → 限时扫盘。
   顺序按**代价**而非准确度排：常见情况 4 次 `existsSync` 就命中，不会为 0.8 s 的进程探测
   拖慢每次冷启动。返回的是候选**列表**而非单一路径，因为「复制而非移动」会留下空壳 profile —
   凭据加载会逐个尝试，取第一个真正能解出可用会话的。
@@ -617,12 +617,12 @@
   「快速 / 2.1 Turbo·专家 / 生图」三项，Pro/Lite 只能在豆包客户端自己的「工作任务」里用。
 - **「工作任务 · 本地电脑」调不到**。协议层字段（`runtime_type: 2`、`sandbox_id`、`device_name`）
   都能发对，但执行者是需要 App 进程内 CUA 运行时的组件，外部客户端一律
-  `710010702`。插件默认走纯对话模式，`DSH_DOUBAO_TASK=1` 才尝试任务模式。
+  `710010702`。插件默认走纯对话模式，`DSH_DOUBAO_CONNECT_TASK=1` 才尝试任务模式。
 - **工具模拟只在豆包自身不具备的能力上可靠**。让它「查天气」时它会改用自带联网搜索，
   不调用我们的工具。
 - **Windows only**。凭据解密依赖 DPAPI。User Data 可以不在 C 盘（见上文五层回退）。
   浏览器形态的宿主没有原生目录对话框，「选择目录…」会明确报错而不是静默失败，
-  那种环境请用 `DSH_DOUBAO_PROFILE`。
+  那种环境请用 `DSH_DOUBAO_CONNECT_PROFILE`。
 
 ### 测试
 

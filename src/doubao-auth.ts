@@ -28,7 +28,7 @@
  * other machine can open. Nothing here is logged, and nothing leaves except the
  * outbound request's `Cookie:` header.
  *
- * @module dsh-connect-doubao/auth
+ * @module dsh-doubao-connect/auth
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync, rmSync, mkdtempSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
@@ -331,7 +331,7 @@ function dpapiCall(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
  * the FIRST rejected request is the accurate expiry signal. A clock on top of
  * that could only invent failures for a session that still works.
  */
-const BROWSER_CACHE_FILENAME = 'doubao-credentials-browser.dpapi'
+const BROWSER_CACHE_FILENAME = 'dsh-doubao-connect-credentials-browser.dpapi'
 
 function browserCachePath(): string {
   return join(homedir(), '.dsh', BROWSER_CACHE_FILENAME)
