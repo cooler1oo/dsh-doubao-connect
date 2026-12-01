@@ -13,12 +13,15 @@
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
+// Windows: a dynamic import needs a file:// URL. A bare "D:\…" path throws
+// ERR_UNSUPPORTED_ESM_URL_SCHEME (Received protocol 'd:'), which is how this
+// script failed the first time it was run.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const { loadDoubaoCredentials } = await import(join(ROOT, 'lib', 'index.js'))
-const { uploadImage, parseDataUrl } = await import(join(ROOT, 'lib', 'index.js'))
-const { buildChatBody, streamChat } = await import(join(ROOT, 'lib', 'index.js'))
+const lib = (name) => pathToFileURL(join(ROOT, 'lib', name)).href
+const { loadDoubaoCredentials, uploadImage, parseDataUrl, buildChatBody, streamChat } =
+  await import(lib('index.js'))
 
 /** 抓包用的那张 1x1 PNG：70 字节，最小可上传样本。 */
 const DEFAULT_PNG = Buffer.from(
