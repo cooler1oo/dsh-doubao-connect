@@ -32,6 +32,7 @@ import {
 import { liveModels, refreshDiscovery } from './infra/discovery/index.ts'
 import { readStoredSettings, withStoredSettings, writeStoredSetting } from './infra/settings/index.ts'
 import { createDoubaoAdapter, DOUBAO_STREAM_IDLE_TIMEOUT_MS } from './app/adapter/index.ts'
+import type { HostAttachmentsService, HostBridge } from './app/host-bridge.ts'
 import { createDoubaoShim, type DoubaoShim } from './app/shim/index.ts'
 import {
   Config,
@@ -155,10 +156,24 @@ export function apply(
   const stats = new DoubaoStatsTracker()
   const sessionProvider = new SingleAccountSessionProvider(new AccountSession())
 
+  const hostBridge: HostBridge = {
+    getLiveModels: liveModels,
+    getEnabledModelIds: () => effectiveIds(current),
+    isToolEmulationEnabled: () => toolEmulationOf(current),
+    resolveAttachments: () => {
+      const svc = ctx.get?.('attachments')
+      return (typeof svc === 'object' && svc !== null ? svc : undefined) as HostAttachmentsService
+    },
+    resolveProcessPath: (hostPath) => {
+      const fsService = ctx.get?.('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined
+      return fsService?.processPathFromHostPath?.(hostPath)
+    },
+  }
+
   try {
     shim = createDoubaoShim({
+      hostBridge,
       sessionProvider,
-      toolEmulation: () => toolEmulationOf(current),
       stats,
     })
     let invalidateAdapter: (() => void) | undefined
@@ -173,14 +188,8 @@ export function apply(
     }
     const { adapter, invalidate, setEnabledModelIds } = createDoubaoAdapter({
       shim,
-      enabledModelIds: effectiveIds(current),
-      modelsProvider: liveModels,
+      hostBridge,
       onBaseUrlReady: notifyAdapters,
-      resolveAttachments: () => ctx.get?.('attachments') as never,
-      resolveProcessPath: (hostPath) => {
-        const fsService = ctx.get?.('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined
-        return fsService?.processPathFromHostPath?.(hostPath)
-      },
     })
     invalidateAdapter = invalidate
 
@@ -206,14 +215,14 @@ export function apply(
 
     invalidate()
 
-    void refreshDiscovery().then(() => {
+    void refreshDiscovery({ session: sessionProvider.getPrimary() }).then(() => {
       notifyAdapters()
     }).catch(() => {})
 
     try {
       discoveryRelease = ctx.llm.registerModelDiscovery(settingsNs, async (request) => {
         if (request.provider !== undefined && request.provider !== DOUBAO_PROVIDER) return []
-        const catalog = await refreshDiscovery()
+        const catalog = await refreshDiscovery({ session: sessionProvider.getPrimary() })
         return enabledModelsOf(effectiveIds(current), catalog).map(model => ({
           id: model.id,
           name: model.name,
@@ -285,7 +294,8 @@ export function apply(
     }
 
     const onSettingsChanged = (next?: DoubaoSharedSettings): void => {
-      if (next !== undefined) current = next
+      if (next !== undefined) current = withStoredSettings(next)
+      setProfileOverride(profileDirOf(current))
       setEnabledModelIds(effectiveIds(current))
       notifyAdapters()
     }
@@ -299,7 +309,8 @@ export function apply(
         const disposeQuota = registerDoubaoQuotaRoute(webCtx, { sessionProvider })
         const disposeCatalog = registerDoubaoCatalogRoute(webCtx, {
           modelsProvider: liveModels,
-          refreshModels: async () => { await refreshDiscovery({ force: true }) },
+          savedEnabledIdsProvider: () => effectiveIds(current),
+          refreshModels: async () => { await refreshDiscovery({ force: true, session: sessionProvider.getPrimary() }) },
           onRefreshed: notifyAdapters,
         })
         const disposeSave = registerDoubaoSaveRoute(
@@ -324,7 +335,7 @@ export function apply(
         const disposeAuth = registerDoubaoAuthRoute(webCtx, {
           sessionProvider,
           onSignedIn: () => {
-            void refreshDiscovery({ force: true }).then(() => {
+            void refreshDiscovery({ force: true, session: sessionProvider.getPrimary() }).then(() => {
               notifyAdapters()
             }).catch(() => {})
           },

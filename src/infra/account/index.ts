@@ -7,6 +7,7 @@ export {
   DpapiBlobRejectedError,
   dpapiCall,
   dpapiChildEnv,
+  parseDpapiStdout,
   resolveSystemPowershellPath,
 } from './dpapi.ts'
 
@@ -17,12 +18,9 @@ export {
   REQUIRED_COOKIE_NAMES,
   browserCachePath,
   clearBrowserCredentials,
-  clearCredentialCache,
   formatCookieHeader,
   hasBrowserCredentials,
-  invalidateCredentialCache,
   loadBrowserCredentials,
-  loadDoubaoCredentials,
   parseSidGuardExpiry,
   readBrowserCredentials,
   saveBrowserCredentials,

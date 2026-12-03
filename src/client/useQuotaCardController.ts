@@ -1,11 +1,11 @@
 /**
  * Data controller hook for the Doubao quota + model settings card.
  *
- * Owns polling, countdown clock, settings persistence, catalog draft state,
- * tool-emulation toggle, and browser re-login flow. View components receive a
- * plain read-only state object and action callbacks.
+ * Owns 5-minute cached polling, countdown clock, settings persistence,
+ * dirty-locked catalog draft state, independent action loading states,
+ * unmount abort cancellation, tool-emulation toggle, and browser re-login.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DOUBAO_ENABLED_MODELS_FIELD,
   DOUBAO_TOOL_EMULATION_FIELD,
@@ -36,7 +36,7 @@ import {
   type CardTranslate,
 } from './card-api.ts'
 
-const POLL_INTERVAL_MS = 30 * 1000
+export const POLL_INTERVAL_MS = 5 * 60 * 1000
 const TICK_MS = 1000
 
 export interface DoubaoCardInjected {
@@ -59,6 +59,8 @@ export interface QuotaCardController {
   quotaFetchError: string | null
   quotaFailure: string | null
   busy: boolean
+  quotaBusy: boolean
+  saveBusy: boolean
   stats: DoubaoStatsView | undefined
   statsBusy: boolean
   catalog: DoubaoCatalogView | undefined
@@ -95,10 +97,25 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
   const t = (props.t ?? fallbackT) as CardTranslate
   const scope = props.settingsScope
 
+  const mountedRef = useRef(true)
+  const unmountAbortRef = useRef<AbortController | null>(null)
+  if (unmountAbortRef.current === null) unmountAbortRef.current = new AbortController()
+  useEffect(() => {
+    mountedRef.current = true
+    const ctrl = new AbortController()
+    unmountAbortRef.current = ctrl
+    return () => {
+      mountedRef.current = false
+      ctrl.abort()
+    }
+  }, [])
+  const unmountSignal = (): AbortSignal | undefined => unmountAbortRef.current?.signal
+
   const [quota, setQuota] = useState<DoubaoQuotaView | undefined>(undefined)
   const [quotaLoading, setQuotaLoading] = useState(true)
   const [quotaFetchError, setQuotaFetchError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [quotaBusy, setQuotaBusy] = useState(false)
+  const [saveBusy, setSaveBusy] = useState(false)
   const [stats, setStats] = useState<DoubaoStatsView | undefined>(undefined)
   const [statsBusy, setStatsBusy] = useState(false)
   const [catalog, setCatalog] = useState<DoubaoCatalogView | undefined>(undefined)
@@ -109,11 +126,7 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
 
   const scopedValue = useMemo(() => {
     if (scope === undefined) return undefined
-    try {
-      return scope.getSnapshot().value
-    } catch {
-      return undefined
-    }
+    try { return scope.getSnapshot().value } catch { return undefined }
   }, [scope, settingsRevision])
 
   const [stored, setStored] = useState<unknown>(undefined)
@@ -121,10 +134,12 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
 
   const loadSettings = useCallback(async (): Promise<void> => {
     try {
-      const value = await fetchStoredSettings()
+      const value = await fetchStoredSettings(unmountSignal())
+      if (!mountedRef.current) return
       setStored(value)
       setStoreError(null)
     } catch (error: unknown) {
+      if (!mountedRef.current || unmountSignal()?.aborted) return
       setStoreError((error as Error)?.message ?? 'unknown error')
       setStored(scope === undefined ? undefined : scopedValue)
     }
@@ -152,9 +167,9 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
     const hidden = (): boolean =>
       typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
-    const loadQuota = async (force: boolean): Promise<void> => {
+    const loadQuota = async (): Promise<void> => {
       try {
-        const quotaView = await (force ? refreshQuota(controller.signal) : fetchQuota(controller.signal))
+        const quotaView = await fetchQuota(controller.signal)
         if (!alive) return
         setQuota(quotaView)
         setQuotaFetchError(null)
@@ -169,17 +184,17 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
       const statsView = await fetchStats(controller.signal).catch(() => undefined)
       if (alive && statsView !== undefined) setStats(statsView)
     }
-    void loadQuota(false)
+    void loadQuota()
     void loadStats()
     const timer = setInterval(() => {
       if (!hidden()) {
-        void loadQuota(true)
+        void loadQuota()
         void loadStats()
       }
     }, POLL_INTERVAL_MS)
     const onVisible = (): void => {
       if (!hidden()) {
-        void loadQuota(true)
+        void loadQuota()
         void loadStats()
       }
     }
@@ -193,82 +208,76 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
   }, [])
 
   const onRefresh = useCallback(async (): Promise<void> => {
-    setBusy(true)
+    setQuotaBusy(true)
     setQuotaLoading(true)
     setQuotaFetchError(null)
+    const signal = unmountSignal()
     try {
       const [quotaResult, statsResult] = await Promise.allSettled([
-        refreshQuota(),
-        fetchStats(),
+        refreshQuota(signal),
+        fetchStats(signal),
       ])
+      if (!mountedRef.current) return
       if (quotaResult.status === 'fulfilled') {
         setQuota(quotaResult.value)
         setQuotaFetchError(null)
-      } else {
+      } else if (!signal?.aborted) {
         setQuotaFetchError((quotaResult.reason as Error)?.message ?? 'unknown error')
       }
       if (statsResult.status === 'fulfilled' && statsResult.value !== undefined) {
         setStats(statsResult.value)
       }
     } finally {
-      setQuotaLoading(false)
-      setBusy(false)
+      if (mountedRef.current) {
+        setQuotaLoading(false)
+        setQuotaBusy(false)
+      }
     }
   }, [])
 
   const onRefreshStats = useCallback(async (): Promise<void> => {
     setStatsBusy(true)
     try {
-      const next = await fetchStats()
-      if (next !== undefined) setStats(next)
+      const next = await fetchStats(unmountSignal())
+      if (mountedRef.current && next !== undefined) setStats(next)
     } catch {
       /* ignore transient read failures */
     } finally {
-      setStatsBusy(false)
+      if (mountedRef.current) setStatsBusy(false)
     }
   }, [])
 
   const onResetStats = useCallback(async (): Promise<void> => {
     setStatsBusy(true)
     try {
-      const next = await resetStatsRequest()
-      if (next !== undefined) setStats(next)
+      const next = await resetStatsRequest(unmountSignal())
+      if (mountedRef.current && next !== undefined) setStats(next)
     } catch {
       /* ignore transient write failures */
     } finally {
-      setStatsBusy(false)
+      if (mountedRef.current) setStatsBusy(false)
     }
   }, [])
 
   const loadCatalog = useCallback(async (): Promise<void> => {
     setCatalogBusy(true)
+    const signal = unmountSignal() ?? new AbortController().signal
     try {
-      const nextCatalog = await fetchCatalog(new AbortController().signal)
+      const nextCatalog = await fetchCatalog(signal)
+      if (!mountedRef.current) return
       setCatalog(nextCatalog)
       setDoubaoCatalogSnapshot(nextCatalog)
     } catch {
-      setCatalog(undefined)
+      if (mountedRef.current && !signal.aborted) setCatalog(undefined)
     } finally {
-      setCatalogBusy(false)
+      if (mountedRef.current) setCatalogBusy(false)
     }
   }, [])
 
   useEffect(() => { void loadCatalog() }, [loadCatalog])
 
   const [draft, setDraft] = useState<Set<string> | undefined>(undefined)
-
-  useEffect(() => {
-    const models = catalog?.models
-    if (models === undefined || models.length === 0) {
-      setDraft(undefined)
-      return
-    }
-    const savedIds = enabledModelIdsOf(configured)
-    setDraft(new Set(savedIds ?? models.map(model => model.id)))
-  }, [catalog, configured])
-
   const models: readonly DoubaoModelEntry[] = catalog?.models ?? []
-  const enabledCount = draft === undefined ? 0 : draft.size
 
   const dirty = useMemo(() => {
     if (draft === undefined) return false
@@ -278,6 +287,23 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
     for (const id of base) if (!draft.has(id)) return true
     return false
   }, [draft, configured, models])
+
+  const dirtyRef = useRef(false)
+  dirtyRef.current = dirty
+
+  useEffect(() => {
+    const nextModels = catalog?.models
+    if (nextModels === undefined || nextModels.length === 0) {
+      if (!dirtyRef.current) setDraft(undefined)
+      return
+    }
+    // Protect unsaved user model selections from background refreshes or tool toggles.
+    if (dirtyRef.current) return
+    const savedIds = enabledModelIdsOf(configured)
+    setDraft(new Set(savedIds ?? nextModels.map(model => model.id)))
+  }, [catalog, configured])
+
+  const enabledCount = draft === undefined ? 0 : draft.size
 
   const toggle = useCallback((id: string): void => {
     setDraft(current => {
@@ -303,30 +329,36 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
   }, [])
 
   const persistField = useCallback(async (field: string, value: unknown): Promise<unknown> => {
-    const nextValue = await persistSettingField(field, value)
-    setStored(nextValue)
-    setStoreError(null)
+    const nextValue = await persistSettingField(field, value, unmountSignal())
+    if (mountedRef.current) {
+      setStored(nextValue)
+      setStoreError(null)
+    }
     return nextValue
   }, [])
 
   const onSave = useCallback(async (): Promise<void> => {
     if (draft === undefined) return
-    setBusy(true)
+    setSaveBusy(true)
     setSaveError(null)
     const ids = [...draft]
     try {
       const committed = enabledModelIdsOf(await persistField(DOUBAO_ENABLED_MODELS_FIELD, ids))
+      if (!mountedRef.current) return
       const landed = committed !== undefined && committed.length === ids.length &&
         ids.every(id => committed?.includes(id))
       if (!landed) {
         setSaveError(t('models.saveFailed', { reason: '已写入磁盘，但回读的值与提交的不一致' }))
         return
       }
+      dirtyRef.current = false
       setSaved(true)
     } catch (error: unknown) {
-      setSaveError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      if (mountedRef.current && !unmountSignal()?.aborted) {
+        setSaveError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      }
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setSaveBusy(false)
     }
   }, [persistField, draft, t])
 
@@ -336,11 +368,13 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
     setToolsError(null)
     try {
       const committed = toolEmulationOf(await persistField(DOUBAO_TOOL_EMULATION_FIELD, next))
-      if (committed !== next) {
+      if (mountedRef.current && committed !== next) {
         setToolsError(t('models.saveFailed', { reason: '已写入磁盘，但回读的值与提交的不一致' }))
       }
     } catch (error: unknown) {
-      setToolsError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      if (mountedRef.current && !unmountSignal()?.aborted) {
+        setToolsError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      }
     }
   }, [persistField, t])
 
@@ -351,12 +385,16 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
 
   const loadAuth = useCallback(async (): Promise<void> => {
     try {
-      setAuth(await fetchAuthState())
+      const nextAuth = await fetchAuthState(unmountSignal())
+      if (!mountedRef.current) return
+      setAuth(nextAuth)
       setAuthError(null)
     } catch (error: unknown) {
-      setAuthError((error as Error)?.message ?? 'unknown error')
+      if (mountedRef.current && !unmountSignal()?.aborted) {
+        setAuthError((error as Error)?.message ?? 'unknown error')
+      }
     } finally {
-      setAuthLoading(false)
+      if (mountedRef.current) setAuthLoading(false)
     }
   }, [])
 
@@ -366,7 +404,8 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
     setAuthError(null)
     setAuthBusy(true)
     try {
-      const view = await postAuthLogin()
+      const view = await postAuthLogin(unmountSignal())
+      if (!mountedRef.current) return
       setAuth(view)
       if (!view.signedIn) {
         setAuthError(t('auth.loginFailed', { reason: view.detail ?? 'unknown error' }))
@@ -374,9 +413,11 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
         void onRefresh()
       }
     } catch (error: unknown) {
-      setAuthError(t('auth.loginFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      if (mountedRef.current && !unmountSignal()?.aborted) {
+        setAuthError(t('auth.loginFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+      }
     } finally {
-      setAuthBusy(false)
+      if (mountedRef.current) setAuthBusy(false)
     }
   }, [onRefresh, t])
 
@@ -392,41 +433,12 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
   const quotaFailure = quotaFetchError ?? quota?.error ?? null
 
   return {
-    t,
-    now,
-    quota,
-    quotaFetchError,
-    quotaFailure,
-    busy,
-    stats,
-    statsBusy,
-    catalog,
-    catalogBusy,
-    models,
-    draft,
-    enabledCount,
-    dirty,
-    saved,
-    saveError,
-    canWrite,
-    toolsOn,
-    toolsError,
-    auth,
-    authLoading,
-    authBusy,
-    authError,
-    state,
-    stateText,
-    stateTone,
-    onRefresh,
-    onRefreshStats,
-    onResetStats,
-    loadCatalog,
-    toggle,
-    selectAll,
-    selectNone,
-    onSave,
-    onToggleTools,
-    relogin,
+    t, now, quota, quotaFetchError, quotaFailure,
+    busy: quotaBusy || saveBusy, quotaBusy, saveBusy,
+    stats, statsBusy, catalog, catalogBusy, models, draft,
+    enabledCount, dirty, saved, saveError, canWrite, toolsOn, toolsError,
+    auth, authLoading, authBusy, authError, state, stateText, stateTone,
+    onRefresh, onRefreshStats, onResetStats, loadCatalog,
+    toggle, selectAll, selectNone, onSave, onToggleTools, relogin,
   }
 }

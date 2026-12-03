@@ -2,7 +2,7 @@
  * Sealed browser credentials storage and `sid_guard` expiry parser.
  *
  * Cookies are sealed on disk via Windows DPAPI (`dpapi.ts`) under the current
- * user scope. Plaintext cookies remain in memory only.
+ * user scope. Plaintext cookies remain in memory only inside `AccountSession`.
  *
  * @module dsh-doubao-connect/infra/account/credentials
  */
@@ -172,46 +172,4 @@ export function hasBrowserCredentials(filePath = browserCachePath()): boolean {
 /** Delete the sealed session file on disk. */
 export function clearBrowserCredentials(filePath = browserCachePath()): void {
   try { unlinkSync(filePath) } catch { /* already gone */ }
-}
-
-/* ------------------------------------------------------------------ *
- * Legacy process-cache compatibility wrappers (removed in #17/#19)
- * ------------------------------------------------------------------ */
-
-const DPAPI_FAILURE_CACHE_TTL_MS = 15_000
-let cached: { at: number; credentials: DoubaoCredentials; ttlMs: number } | undefined
-
-export function loadDoubaoCredentials(options: { force?: boolean } = {}): DoubaoCredentials {
-  const now = Date.now()
-  if (!options.force && cached !== undefined && now - cached.at < cached.ttlMs) {
-    return cached.credentials
-  }
-
-  const read = readBrowserCredentials()
-  const credentials: DoubaoCredentials = read.ok
-    ? read.credentials
-    : {
-        ok: false,
-        reason: read.reason,
-        header: '',
-        pairs: new Map(),
-      }
-
-  if (read.ok) {
-    cached = { at: now, credentials, ttlMs: CREDENTIAL_TTL_MS }
-  } else if (read.kind === 'dpapi') {
-    cached = { at: now, credentials, ttlMs: DPAPI_FAILURE_CACHE_TTL_MS }
-  } else {
-    cached = undefined
-  }
-  return credentials
-}
-
-export function invalidateCredentialCache(): void {
-  cached = undefined
-}
-
-export function clearCredentialCache(): void {
-  cached = undefined
-  clearBrowserCredentials()
 }
