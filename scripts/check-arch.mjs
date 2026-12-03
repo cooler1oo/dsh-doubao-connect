@@ -2,7 +2,7 @@
 /**
  * Architecture gate for dsh-doubao-connect (ADR-0003).
  *
- * Rules enforced:
+ * Enforces all 5 rules across 100% of src/ files by default (full strict mode):
  *   1. no-cycles        : 0 circular dependencies inside src/
  *   2. layer-direction  : strict unidirectional layers
  *                         shared <- domain <- infra <- app <- root (index.ts / bin.ts)
@@ -10,13 +10,6 @@
  *   3. no-node-builtins : 0 Node built-in imports in shared/, domain/, and client/
  *   4. root-whitelist   : only index.ts and bin.ts allowed directly under src/
  *   5. max-lines        : every source file <= 450 raw lines
- *
- * Modes:
- *   - Default (progressive migration): enforces all rules strictly on the established
- *     four-layer directories (shared/domain/infra/app) and client layer boundaries,
- *     while reporting unmigrated root-level legacy files and unsplit legacy files as
- *     clear notices instead of blocking intermediate refactor tickets.
- *   - --strict: enforces all 5 rules across 100% of src/ files.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { builtinModules } from 'node:module'
@@ -164,12 +157,13 @@ function findCycles(nodes, edges) {
 
 /**
  * Analyze the repository architecture under `rootDir`.
+ * Defaults to full strict mode across 100% of `src/` files.
  *
  * @param {{ rootDir?: string, strict?: boolean, maxLines?: number }} [options]
  */
 export function analyzeArchitecture(options = {}) {
   const rootDir = resolve(options.rootDir ?? process.cwd())
-  const strict = options.strict === true
+  const strict = options.strict !== false
   const maxLines = options.maxLines ?? 450
 
   const srcDir = join(rootDir, 'src')
@@ -193,7 +187,7 @@ export function analyzeArchitecture(options = {}) {
       const item = {
         rule: 'root-whitelist',
         file,
-        message: `Unmigrated file at src/ root (allowed: index.ts, bin.ts): ${file}`,
+        message: `Disallowed file outside four-layer/client directories (allowed at src/ root: index.ts, bin.ts): ${file}`,
       }
       if (strict) violations.push(item)
       else notices.push(item)
@@ -238,14 +232,13 @@ export function analyzeArchitecture(options = {}) {
             rule: 'layer-direction',
             file,
             target,
-            message: `Legacy root file ${file} cannot depend on ${target} in strict mode`,
+            message: `Unclassified file ${file} cannot depend on ${target} in strict mode`,
           })
         }
         continue
       }
 
       if (layer === 'root' && targetLayer === 'legacy' && !strict) {
-        // Root entry points still wire legacy modules during progressive migration
         continue
       }
 
@@ -297,21 +290,10 @@ export function analyzeArchitecture(options = {}) {
 }
 
 function runCli() {
-  const args = process.argv.slice(2)
-  const strict = args.includes('--strict')
-  const report = analyzeArchitecture({ rootDir: process.cwd(), strict })
-  const modeLabel = strict ? 'strict' : 'progressive'
-
-  if (report.notices.length > 0) {
-    const legacyFiles = report.notices.filter((n) => n.rule === 'root-whitelist')
-    const oversizedFiles = report.notices.filter((n) => n.rule === 'max-lines')
-    console.log(
-      `[check-arch] notices (${modeLabel} mode): ${legacyFiles.length} legacy root file(s) pending migration, ${oversizedFiles.length} legacy/client file(s) > ${report.maxLines} lines (run with --strict to enforce globally).`,
-    )
-  }
+  const report = analyzeArchitecture({ rootDir: process.cwd(), strict: true })
 
   if (!report.ok) {
-    console.error(`[check-arch] FAILED (${report.violations.length} violation(s) in ${modeLabel} mode):`)
+    console.error(`[check-arch] FAILED (${report.violations.length} violation(s) in strict mode):`)
     for (const v of report.violations) {
       console.error(`  - [${v.rule}] ${v.message}`)
     }
@@ -319,7 +301,7 @@ function runCli() {
   }
 
   console.log(
-    `[check-arch] OK (${modeLabel} mode, scanned ${report.scannedFiles} files, 0 violations).`,
+    `[check-arch] OK (strict mode, scanned ${report.scannedFiles} files, 0 violations).`,
   )
 }
 
