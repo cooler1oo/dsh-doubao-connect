@@ -77,4 +77,17 @@ export {
   imageMarkdown,
   isImageModel,
   markdownSafeUrl,
+  type FitPromptOptions,
 } from './prompt-builder.ts'
+
+export {
+  IMAGE_ONLY_PLACEHOLDER_TEXT,
+  SUPPORTED_INLINE_IMAGE_MIME_EXT,
+  SVG_INLINE_MAX_BYTES,
+  contentHasImageUrl,
+  extractVisionFromMessages,
+  parseInlineDataUrl,
+  type InlineImage,
+  type SvgInlineText,
+  type VisionExtractionResult,
+} from './vision-input.ts'

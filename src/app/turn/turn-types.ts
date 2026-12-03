@@ -15,9 +15,10 @@ import type { ConversationStore } from '../../domain/session/index.ts'
 import type { DoubaoStatsTracker } from '../../domain/stats/index.ts'
 import type { TokenizableToolCall, UsageBreakdown } from '../../domain/tokens/index.ts'
 import type { EmulatedToolCall, InboundTool } from '../../domain/tools/index.ts'
-import type { DoubaoAttachment, DoubaoChatResult, DoubaoImage } from '../../domain/wire/index.ts'
-import type { AccountSessionProvider, DoubaoCredentials } from '../../infra/account/index.ts'
+import type { DoubaoAttachment, DoubaoChatResult, DoubaoImage, InlineImage } from '../../domain/wire/index.ts'
+import type { AccountSession, AccountSessionProvider, DoubaoCredentials } from '../../infra/account/index.ts'
 import type { DoubaoQuota, FetchQuotaOptions } from '../../infra/quota/index.ts'
+import type { UploadImageOptions } from '../../infra/upload/index.ts'
 import type { UpstreamTransport } from '../../infra/upstream/index.ts'
 import type { PendingImage } from './image-local.ts'
 
@@ -68,8 +69,13 @@ export interface TurnExecuteResult {
 
 export type UploadImageFn = (
   image: PendingImage,
-  options: { credentials: DoubaoCredentials; signal?: AbortSignal },
+  options: { credentials: DoubaoCredentials; signal?: AbortSignal; session?: AccountSession },
 ) => Promise<DoubaoAttachment>
+
+export type UploadImagesFn = (
+  images: readonly InlineImage[],
+  options: UploadImageOptions,
+) => Promise<DoubaoAttachment[]>
 
 export interface TurnExecutorDeps {
   sessionProvider: AccountSessionProvider
@@ -81,6 +87,7 @@ export interface TurnExecutorDeps {
   getLiveModels?: () => readonly DoubaoModelInfo[]
   fetchQuota?: (options?: FetchQuotaOptions) => Promise<DoubaoQuota>
   uploadImage?: UploadImageFn
+  uploadImages?: UploadImagesFn
   imageMarkdownLocal?: (images: readonly DoubaoImage[]) => Promise<string>
 }
 
