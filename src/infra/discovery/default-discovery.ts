@@ -5,6 +5,7 @@
  */
 import {
   ACTION_BAR_BRIEF_LIST_ENDPOINT,
+  CODE_RATE_LIMITED,
   DEFAULT_BOT_ID,
 } from '../../domain/wire/index.ts'
 import type { DiscoveredEntry, DoubaoModelInfo } from '../../domain/catalog/index.ts'
@@ -13,8 +14,9 @@ import {
   buildApiQueryUrl,
   findDoubaoUserDataDir,
   listDoubaoProfiles,
-  loadDoubaoCredentials,
+  readBrowserCredentials,
   readAccountFingerprint,
+  type AccountSession,
 } from '../account/index.ts'
 import { createModelDiscovery } from './model-discovery.ts'
 
@@ -33,9 +35,40 @@ function candidateProfileDirs(): string[] {
   return dirs
 }
 
-async function fetchBriefListHttp(): Promise<unknown | undefined> {
-  const credentials = loadDoubaoCredentials()
-  if (!credentials.ok) return undefined
+export async function fetchBriefListHttp(session?: AccountSession): Promise<unknown | undefined> {
+  if (session !== undefined) {
+    if (session.isRiskCircuitOpen()) return undefined
+    const capturedEpoch = session.getEpoch()
+    const credentials = session.getCredentials()
+    if (!credentials.ok) return undefined
+    const response = await fetch(
+      session.buildApiQueryUrl(ACTION_BAR_BRIEF_LIST_ENDPOINT, undefined, credentials),
+      {
+        method: 'POST',
+        headers: session.buildApiHeaders({ 'content-type': 'application/json' }, credentials),
+        body: JSON.stringify({ language_code: 'zh', bot_id: DEFAULT_BOT_ID }),
+      },
+    )
+    if (!response.ok) return undefined
+    session.absorbSetCookies(capturedEpoch, response.headers)
+    const payload = await response.json() as unknown
+    if (
+      payload !== null
+      && typeof payload === 'object'
+      && (payload as { code?: unknown }).code === CODE_RATE_LIMITED
+    ) {
+      const msg = typeof (payload as { msg?: unknown }).msg === 'string'
+        ? (payload as { msg: string }).msg
+        : 'Doubao brief_list rate limited (710022004)'
+      session.openRiskCircuit(capturedEpoch, msg)
+      return undefined
+    }
+    return payload
+  }
+
+  const read = readBrowserCredentials()
+  if (!read.ok) return undefined
+  const credentials = read.credentials
   const fp = readAccountFingerprint()
   const response = await fetch(
     buildApiQueryUrl(ACTION_BAR_BRIEF_LIST_ENDPOINT, fp, credentials.pairs.get('msToken')),
@@ -85,7 +118,7 @@ export function liveModels(now = Date.now()): DoubaoModelInfo[] {
 }
 
 export async function refreshDiscovery(
-  options: { force?: boolean; now?: number } = {},
+  options: { force?: boolean; now?: number; session?: AccountSession } = {},
 ): Promise<DoubaoModelInfo[]> {
   return defaultDiscovery.refreshDiscovery(options)
 }

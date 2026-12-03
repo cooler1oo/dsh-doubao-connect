@@ -12,17 +12,26 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  DEFAULT_IMAGE_MODEL_NAME,
+  doubaoCatalogEntries,
   mergeDiscoveredModels,
   ModelRegistry,
+  resolveModelRequest,
   type DiscoveredEntry,
+  type DoubaoCatalogEntry,
   type DoubaoModelInfo,
+  type ResolvedModelRequest,
+  type ResolveRequestInput,
 } from '../../domain/catalog/index.ts'
-import { DOUBAO_IMAGE_MODEL_NAME } from './image-overlay.ts'
+import type { AccountSession } from '../account/index.ts'
 import {
   parseBriefListResponse,
   parseCacheBuffer,
   parsePreferencesJson,
 } from './v8-cache-parser.ts'
+
+/** Inlined static display name for the `image-gen` capability alias (Q9). */
+export const DOUBAO_IMAGE_MODEL_NAME: string = DEFAULT_IMAGE_MODEL_NAME
 
 /** How long a discovery result is reused before re-reading the cache. */
 export const DISCOVERY_TTL_MS = 10 * 60 * 1000
@@ -36,12 +45,19 @@ export interface ModelDiscoveryDeps {
   /** Candidate Doubao user-data profile directories to scan on disk. */
   listProfileDirs: () => string[]
   /** Optional HTTP fetcher returning the parsed JSON body of `brief_list`. */
-  fetchBriefList?: () => Promise<unknown | undefined>
+  fetchBriefList?: (session?: AccountSession) => Promise<unknown | undefined>
   /** Optional image-gen display label override (defaults to `DOUBAO_IMAGE_MODEL_NAME`). */
   imageModelName?: string
 }
 
 export interface ModelDiscoveryService {
+  // Primary narrow 4-method surface
+  list: (now?: number) => DoubaoModelInfo[]
+  refresh: (options?: { force?: boolean; now?: number; session?: AccountSession }) => Promise<DoubaoModelInfo[]>
+  resolveRequest: (input: ResolveRequestInput, now?: number) => ResolvedModelRequest
+  catalogEntries: (savedEnabledIds?: readonly string[], now?: number) => DoubaoCatalogEntry[]
+
+  // Internal/compatibility surface retained for existing callers & diagnostics
   readonly registry: ModelRegistry
   discoveryCacheDirs: () => string[]
   readPreferencesEntries: () => DiscoveredEntry[]
@@ -49,7 +65,7 @@ export interface ModelDiscoveryService {
   discoverModels: (now?: number) => DoubaoModelInfo[] | undefined
   staticModels: () => DoubaoModelInfo[]
   liveModels: (now?: number) => DoubaoModelInfo[]
-  refreshDiscovery: (options?: { force?: boolean; now?: number }) => Promise<DoubaoModelInfo[]>
+  refreshDiscovery: (options?: { force?: boolean; now?: number; session?: AccountSession }) => Promise<DoubaoModelInfo[]>
   invalidate: () => void
 }
 
@@ -152,7 +168,7 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps): ModelDiscoverySe
   }
 
   const refreshDiscovery = async (
-    options: { force?: boolean; now?: number } = {},
+    options: { force?: boolean; now?: number; session?: AccountSession } = {},
   ): Promise<DoubaoModelInfo[]> => {
     const now = options.now ?? Date.now()
     if (!options.force && httpEntries !== undefined && now - httpFetchedAt < DISCOVERY_TTL_MS) {
@@ -164,7 +180,7 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps): ModelDiscoverySe
     const run = (async (): Promise<DoubaoModelInfo[]> => {
       if (deps.fetchBriefList !== undefined) {
         try {
-          const payload = await deps.fetchBriefList()
+          const payload = await deps.fetchBriefList(options.session)
           if (payload !== undefined) {
             const parsed = parseBriefListResponse(payload)
             if (parsed.length > 0) {
@@ -194,7 +210,17 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps): ModelDiscoverySe
     registry.reset()
   }
 
+  const resolveRequest = (input: ResolveRequestInput, now?: number): ResolvedModelRequest =>
+    resolveModelRequest(input, liveModels(now))
+
+  const catalogEntries = (savedEnabledIds?: readonly string[], now?: number): DoubaoCatalogEntry[] =>
+    doubaoCatalogEntries(liveModels(now), savedEnabledIds)
+
   return {
+    list: liveModels,
+    refresh: refreshDiscovery,
+    resolveRequest,
+    catalogEntries,
     registry,
     discoveryCacheDirs,
     readPreferencesEntries,

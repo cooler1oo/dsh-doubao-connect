@@ -2,6 +2,7 @@
  * Risk-controlled Doubao vision batch upload orchestrator (Spec §3, ADR-0005).
  *
  * Pipeline:
+ *   Phase 0 (local preflight): reject >20 images, >10 MiB single, >42 MiB total
  *   Phase 1 (serial metadata): reuse STS ticket + `ApplyImageUpload` for cache-miss md5s
  *   Phase 2 (3-way concurrent TOS): `putObject` to `tos-*.snssdk.com` ONLY
  *   Phase 3 (serial metadata): `CommitImageUpload` + populate `session.putTosCache`
@@ -14,6 +15,7 @@ import {
   CODE_RATE_LIMITED,
   DoubaoUpstreamError,
   SUPPORTED_INLINE_IMAGE_MIME_EXT,
+  assertInlineImagesWithinLimits,
   type DoubaoAttachment,
   type InlineImage,
 } from '../../domain/wire/index.ts'
@@ -46,6 +48,7 @@ export type PendingImage = InlineImage
 
 export interface UploadImageOptions {
   session?: AccountSession
+  capturedEpoch?: number
   credentials?: DoubaoCredentials
   signal?: AbortSignal
   concurrency?: number
@@ -123,9 +126,10 @@ export async function uploadImages(
   options: UploadImageOptions = {},
 ): Promise<DoubaoAttachment[]> {
   if (pendingList.length === 0) return []
+  assertInlineImagesWithinLimits(pendingList)
   const normalized = pendingList.map(normalizeImage)
   const session = resolveSession(options)
-  const capturedEpoch = session.getEpoch()
+  const capturedEpoch = options.capturedEpoch ?? session.getEpoch()
 
   try {
     session.assertNotInRiskCircuit()

@@ -309,6 +309,7 @@ export async function captureBrowserFingerprint(
   const budget = options.timeoutMs ?? 30_000
   const deadline = Date.now() + budget
   let spawned: ChildProcess | undefined
+  let childExited = false
 
   let wsUrl = await chatTarget(port)
   if (wsUrl === undefined) {
@@ -317,14 +318,16 @@ export async function captureBrowserFingerprint(
     const profile = browserProfileDir()
     mkdirSync(profile, { recursive: true })
     spawned = spawn(exe, loginBrowserArgs({ port, profile }), { stdio: 'ignore', detached: false })
+    spawned.once('exit', () => { childExited = true })
+    spawned.once('error', () => { childExited = true })
     say('已打开官方页面，正在读取它自己的请求身份…')
-    wsUrl = await waitForChatTarget(port, Math.min(deadline, Date.now() + 20_000))
+    wsUrl = await waitForChatTarget(port, Math.min(deadline, Date.now() + 20_000), () => childExited)
   } else {
     say('已连接到正在运行的官方页面，正在读取它的请求身份…')
   }
 
   if (wsUrl === undefined) {
-    if (spawned !== undefined) terminateBrowser(spawned)
+    if (spawned !== undefined && !childExited) terminateBrowser(spawned)
     return { ok: false, reason: `调试端口 ${String(port)} 上没找到豆包页面（可能被占用或浏览器没起来）。` }
   }
 
@@ -334,6 +337,6 @@ export async function captureBrowserFingerprint(
   } catch (error) {
     return { ok: false, reason: (error as Error).message }
   } finally {
-    if (spawned !== undefined) terminateBrowser(spawned)
+    if (spawned !== undefined && !childExited) terminateBrowser(spawned)
   }
 }

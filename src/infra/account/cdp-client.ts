@@ -251,10 +251,16 @@ export async function chatTarget(port: number): Promise<string | undefined> {
   }
 }
 
-export async function waitForChatTarget(port: number, deadline: number): Promise<string | undefined> {
+export async function waitForChatTarget(
+  port: number,
+  deadline: number,
+  isChildExited?: () => boolean,
+): Promise<string | undefined> {
   while (Date.now() < deadline) {
+    if (isChildExited?.()) return undefined
     const socketUrl = await chatTarget(port)
     if (socketUrl !== undefined) return socketUrl
+    if (isChildExited?.()) return undefined
     await sleep(400)
   }
   return undefined
@@ -269,10 +275,19 @@ export async function clearCdpCookiesAndReload(wsUrl: string, port: number): Pro
 }
 
 /** Kill a spawned browser including its renderer children. */
-export function terminateBrowser(child: ChildProcess): void {
+export function terminateBrowser(
+  child: Pick<ChildProcess, 'pid' | 'kill'>,
+  deps?: { platform?: string; spawnSyncFn?: typeof spawnSync; spawnSync?: typeof spawnSync },
+): void {
   if (child.pid === undefined) return
+  const platform = deps?.platform ?? process.platform
+  const run = deps?.spawnSyncFn ?? deps?.spawnSync ?? spawnSync
   try {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    if (platform === 'win32') {
+      run('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    } else {
+      child.kill('SIGTERM')
+    }
   } catch {
     try { child.kill() } catch { /* gone already */ }
   }

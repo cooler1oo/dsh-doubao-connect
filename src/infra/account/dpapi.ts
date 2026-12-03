@@ -8,6 +8,7 @@
  *   - Plaintext payloads travel exclusively over stdin/stdout and never in the
  *     child environment.
  *   - Child environment is restricted to a minimal system allow-list.
+ *   - Output parsing strictly requires exit status === 0 AND `DSH_DPAPI_OK:` prefix.
  *
  * @module dsh-doubao-connect/infra/account/dpapi
  */
@@ -73,7 +74,13 @@ export function dpapiChildEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJ
   return env
 }
 
-function parseDpapiStdout(result: {
+/**
+ * Strictly validate DPAPI helper process output:
+ *   - Must have `result.status === 0` (non-zero with `DPAPI_CALL_FAILED` throws `DpapiBlobRejectedError`).
+ *   - Must contain a line prefixed with `DSH_DPAPI_OK:` followed by valid non-empty base64.
+ *   - Bare base64 lines without `DSH_DPAPI_OK:` are always rejected.
+ */
+export function parseDpapiStdout(result: {
   status: number | null
   stdout: string | null
   stderr: string | null
@@ -83,30 +90,38 @@ function parseDpapiStdout(result: {
     throw new Error(`Windows DPAPI helper failed to start: ${result.error.message}`)
   }
   const stdout = result.stdout ?? ''
-  if (stdout.trim() === '') {
-    const stderr = result.stderr ?? ''
+  const stderr = result.stderr ?? ''
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+
+  if (lines.includes('DPAPI_CALL_FAILED')) {
+    throw new DpapiBlobRejectedError()
+  }
+
+  if (result.status !== 0) {
     throw new Error(
-      `Windows DPAPI helper produced no output (status=${result.status}, ` +
-      `stdout=${JSON.stringify(stdout.slice(0, 120))}, ` +
+      `Windows DPAPI helper exited with status ${String(result.status)} ` +
+      `(stdout=${JSON.stringify(stdout.slice(0, 120))}, stderr=${JSON.stringify(stderr.slice(-400))})`,
+    )
+  }
+
+  if (lines.length === 0) {
+    throw new Error(
+      `Windows DPAPI helper produced no output (status=${String(result.status)}, ` +
       `stderr=${JSON.stringify(stderr.slice(-400))})`,
     )
   }
-  for (const line of stdout.split(/\r?\n/).reverse()) {
-    const candidate = line.trim()
-    if (!candidate || candidate.startsWith('#') || candidate.startsWith('<')) continue
-    if (candidate === 'DPAPI_CALL_FAILED') {
-      throw new DpapiBlobRejectedError()
-    }
-    const payload = candidate.startsWith(DPAPI_OK_PREFIX)
-      ? candidate.slice(DPAPI_OK_PREFIX.length)
-      : candidate
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const candidate = lines[i]!
+    if (!candidate.startsWith(DPAPI_OK_PREFIX)) continue
+    const payload = candidate.slice(DPAPI_OK_PREFIX.length)
     if (!BASE64_OUTPUT.test(payload) || payload.length % 4 !== 0) continue
     const decoded = Buffer.from(payload, 'base64')
     if (decoded.length > 0) return decoded
   }
-  const stderr = result.stderr ?? ''
+
   throw new Error(
-    `DPAPI helper returned no usable output (status=${result.status}, stderr=${JSON.stringify(stderr.slice(-300))})`,
+    `DPAPI helper output missing ${DPAPI_OK_PREFIX} prefix (status=${String(result.status)}, stderr=${JSON.stringify(stderr.slice(-300))})`,
   )
 }
 

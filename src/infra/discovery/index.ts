@@ -5,11 +5,6 @@
  */
 
 export {
-  DOUBAO_IMAGE_MODEL_NAME,
-  readImageModelLabel,
-} from './image-overlay.ts'
-
-export {
   looksLikeModelKey,
   looksLikeModelName,
   parseBriefListResponse,
@@ -21,6 +16,7 @@ export {
 export {
   createModelDiscovery,
   DISCOVERY_TTL_MS,
+  DOUBAO_IMAGE_MODEL_NAME,
   type ModelDiscoveryDeps,
   type ModelDiscoveryService,
 } from './model-discovery.ts'
@@ -30,6 +26,7 @@ export {
   discoverAllCachedModels,
   discoverModels,
   discoveryCacheDirs,
+  fetchBriefListHttp,
   invalidateDiscovery,
   liveModels,
   readPreferencesEntries,
