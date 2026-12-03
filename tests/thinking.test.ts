@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest'
 import { collectBlocks } from '../src/domain/wire/index.ts'
 import { DEEP_THINK_OFF, DEEP_THINK_ON, needDeepThinkValue, supportsReasoning } from '../src/domain/catalog/index.ts'
-import { buildChatBody } from '../src/infra/upstream/index.ts'
+import { buildChatBody } from './helpers/test-session.ts'
 
 const THINKING_ID = '10519372686251266'
 const ANSWER_ID = '10519372686251299'
