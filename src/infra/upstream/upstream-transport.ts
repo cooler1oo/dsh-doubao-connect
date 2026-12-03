@@ -1,25 +1,23 @@
 /**
  * Pure HTTP upstream transport for Doubao `/chat/completion` & account probe
- * (`src/infra/upstream/upstream-transport.ts`, ADR-0001 & ADR-0003).
+ * (`src/infra/upstream/upstream-transport.ts`, ADR-0001, ADR-0003 & ADR-0006).
  *
  *   - Reuses the outer Lane A `TurnLease` — NEVER re-enters `withTurnSlot`.
  *   - Uses `AccountSession.buildApiHeaders()` / `buildApiQueryUrl()` (Fail-Closed).
  *   - Zero automatic `browser-relay` fallback (ADR-0003).
+ *   - Zero `Local_PC` / `tool_local` polling channel (ADR-0006).
  *   - Opens `RiskCircuit` on upstream `710022004`; clears it on healthy reply.
  *
  * @module dsh-doubao-connect/infra/upstream/upstream-transport
  */
-import type { EmulatedToolCall } from '../../domain/tools/index.ts'
 import {
   ACCOUNT_ENDPOINT,
   CHAT_ENDPOINT,
   CODE_RATE_LIMITED,
-  CODE_TASK_RUNTIME_UNAVAILABLE,
   DoubaoUpstreamError,
   StreamAssembler,
   buildChatBody,
   parseFrames,
-  taskModeEnabled,
   type ChatRequestOptions,
   type DoubaoChatResult,
   type StreamCallbacks,
@@ -33,8 +31,6 @@ import {
   type DoubaoCredentials,
   type TurnLease,
 } from '../account/index.ts'
-import { resolveTaskEnvContext, taskWorkspaceOf } from './task-env.ts'
-import { runToolLocalResponder } from './tool-local-responder.ts'
 
 export interface SendTurnOptions extends ChatRequestOptions {
   callbacks?: StreamCallbacks
@@ -115,30 +111,18 @@ export class UpstreamTransport {
     }
 
     const msToken = credentials.pairs.get('msToken')
-    const isTask = taskModeEnabled(options, process.env.DSH_DOUBAO_CONNECT_TASK)
-    const fingerprint = session.getFingerprint()
     const url = session.buildApiQueryUrl(CHAT_ENDPOINT, msToken)
     const headers = session.buildApiHeaders({ 'content-type': 'application/json' }, options.credentials)
 
     const bodyObj = buildChatBody(
       prompt,
+      options,
       {
-        ...options,
-        taskMode: isTask,
-        taskEnv: options.taskEnv ?? resolveTaskEnvContext(options, fingerprint),
-      },
-      {
-        ...(process.env.DSH_DOUBAO_CONNECT_TASK === undefined ? {} : { taskEnvFlag: process.env.DSH_DOUBAO_CONNECT_TASK }),
         ...(process.env.DSH_DOUBAO_CONNECT_DEEP_THINK === undefined ? {} : { deepThinkEnvFlag: process.env.DSH_DOUBAO_CONNECT_DEEP_THINK }),
         ...(process.env.DSH_DOUBAO_CONNECT_MODE_ID === undefined ? {} : { modeIdEnvFlag: process.env.DSH_DOUBAO_CONNECT_MODE_ID }),
       },
     )
-    const uniqueKey = bodyObj.option.unique_key
     const body = JSON.stringify(bodyObj)
-
-    const laneBAbort = new AbortController()
-    const combinedSignal = AbortSignal.any([lease.signal, laneBAbort.signal])
-    let laneBFatalError: DoubaoUpstreamError | undefined
 
     let response: Response
     try {
@@ -146,10 +130,9 @@ export class UpstreamTransport {
         method: 'POST',
         headers,
         body,
-        signal: combinedSignal,
+        signal: lease.signal,
       })
     } catch (error) {
-      if (laneBFatalError !== undefined) throw laneBFatalError
       if (lease.signal.aborted) throw error
       throw new DoubaoUpstreamError(
         `Doubao request did not reach the server: ${(error as Error).message}`,
@@ -170,60 +153,12 @@ export class UpstreamTransport {
     }
 
     session.absorbSetCookies(lease.epoch, response.headers)
-
-    let streamDone = false
-    let taskToolCalls: EmulatedToolCall[] = []
-    let localOperationRejected = false
-
-    const responderPromise = isTask
-      ? runToolLocalResponder({
-          uniqueKey,
-          session,
-          capturedEpoch: lease.epoch,
-          isStreamDone: () => streamDone,
-          signal: combinedSignal,
-          declaredTools: options.declaredTools ?? [],
-          onToolCalls: (calls) => { taskToolCalls = calls },
-          onFatalError: (err) => {
-            laneBFatalError = err
-            laneBAbort.abort(err)
-          },
-          ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-          workspaceRoot: taskWorkspaceOf(options),
-        })
-          .then((rejected) => { localOperationRejected = rejected })
-          .catch(() => {})
-      : Promise.resolve()
-
-    let result: DoubaoChatResult | undefined
-    let streamError: unknown
-    try {
-      result = await consumeStream(response, options.callbacks)
-    } catch (error) {
-      streamError = error
-    } finally {
-      streamDone = true
-      await responderPromise
-    }
-
-    if (laneBFatalError !== undefined) throw laneBFatalError
-    if (localOperationRejected && taskToolCalls.length === 0) {
-      throw new DoubaoUpstreamError(
-        'LOCAL_EXECUTION_UNAVAILABLE: Doubao task mode requested a local operation, but this plugin did not execute it through DSH tools.',
-        undefined,
-        false,
-        { kind: 'upstream' },
-      )
-    }
-    if (streamError !== undefined) throw streamError
-    if (result === undefined) throw new Error('Doubao stream ended without a result')
-    return taskToolCalls.length > 0 ? { ...result, toolCalls: taskToolCalls } : result
+    return await consumeStream(response, options.callbacks)
   }
 
   /**
    * Send a chat turn reusing the outer Lane A lease.
-   * Opens RiskCircuit on 710022004 (no browser-relay fallback); falls back
-   * once from task mode to plain chat only on 710010702 before any delta.
+   * Opens RiskCircuit on 710022004 (no browser-relay fallback); clears it on healthy reply.
    */
   async sendTurn(
     lease: TurnLease,
@@ -232,42 +167,15 @@ export class UpstreamTransport {
     options: SendTurnOptions = {},
   ): Promise<DoubaoChatResult> {
     assertValidLease(lease, session)
-    let emittedText = false
-    const wrapped: StreamCallbacks = {
-      onText: (delta) => {
-        if (delta) emittedText = true
-        options.callbacks?.onText?.(delta)
-      },
-      onThinking: (delta) => options.callbacks?.onThinking?.(delta),
-      onEvent: (event) => options.callbacks?.onEvent?.(event),
-    }
-
-    const executeAttempt = async (taskMode: boolean): Promise<DoubaoChatResult> => {
-      try {
-        const res = await this.sendOnce(lease, session, prompt, {
-          ...options,
-          callbacks: wrapped,
-          taskMode,
-        })
-        session.clearRiskCircuit(lease.epoch)
-        return res
-      } catch (error) {
-        if (error instanceof DoubaoUpstreamError && !error.local && error.code === CODE_RATE_LIMITED) {
-          session.openRiskCircuit(lease.epoch, error.message)
-        }
-        throw error
-      }
-    }
-
-    const wantedTask = taskModeEnabled(options, process.env.DSH_DOUBAO_CONNECT_TASK)
     try {
-      return await executeAttempt(wantedTask)
+      const res = await this.sendOnce(lease, session, prompt, options)
+      session.clearRiskCircuit(lease.epoch)
+      return res
     } catch (error) {
-      const taskRuntimeMissing = error instanceof DoubaoUpstreamError
-        && (error.code === CODE_TASK_RUNTIME_UNAVAILABLE || /agent_err_real_answer/.test(error.message))
-      if (!wantedTask || !taskRuntimeMissing || emittedText) throw error
-      await lease.waitRetryDelay()
-      return await executeAttempt(false)
+      if (error instanceof DoubaoUpstreamError && !error.local && error.code === CODE_RATE_LIMITED) {
+        session.openRiskCircuit(lease.epoch, error.message)
+      }
+      throw error
     }
   }
 }

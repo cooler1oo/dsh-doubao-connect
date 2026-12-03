@@ -19,16 +19,8 @@ export const DOUBAO_CONTEXT_WINDOW = 128_000
 /** Modest output ceiling so compaction headroom stays safe. */
 export const DOUBAO_MAX_TOKENS = 8_192
 
-/** `option.agent_mode` / `ext.agent_mode`: 2 = 普通对话, 1 = 工作任务 (`TaskMode`). */
+/** `option.agent_mode` / `ext.agent_mode`: `2` for all turns (including `B-mode3` task models). */
 export const CHAT_AGENT_MODE = 2
-export const TASK_AGENT_MODE = 1
-
-/** Which machine runs a 「工作任务」: 1 = Cloud VM, 2 = Local PC. */
-export const TASK_RUNTIME_CLOUD_VM = 1
-export const TASK_RUNTIME_LOCAL_PC = 2
-
-/** Sandbox authorisation level (`2` = 「全部允许」). */
-export const TASK_SANDBOX_AUTH_ALLOW_ALL = 2
 
 /** Name prefix the desktop client attaches to 「工作任务」 models. */
 export const TASK_MODE_PREFIX = '工作任务'
@@ -89,7 +81,7 @@ export interface DoubaoModelInfo {
   name: string
   badge?: string
   reasoning: boolean
-  /** True when the model runs in `TaskMode` (`mode_id: "3"`, `agent_mode: 1`). */
+  /** True when the model runs in `TaskMode` (`B-mode3`: `mode_id: "3"`, `agent_mode: 2`). */
   taskMode?: boolean
   rate?: DoubaoModelRate
   reasoningOptions?: readonly DoubaoReasoningOption[]

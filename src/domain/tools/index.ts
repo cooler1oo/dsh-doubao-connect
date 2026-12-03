@@ -13,9 +13,3 @@ export {
   type EmulatedToolCall,
   type InboundTool,
 } from './tool-emulation.ts'
-
-export {
-  isTaskBookkeeping,
-  taskWorkspaceOperationsToDshCalls,
-  unsupportedLocalTaskResult,
-} from './workspace-bridge.ts'

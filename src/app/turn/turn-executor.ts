@@ -267,7 +267,6 @@ export class TurnExecutor {
     const baseUpstreamOptions: SendTurnOptions = {
       ...selectedOptions,
       ...(this.resolveCredentialsFn !== undefined ? { credentials } : {}),
-      ...(parsed.tools === undefined ? {} : { declaredTools: parsed.tools }),
       ...(built.attachments.length === 0 ? {} : { attachments: built.attachments }),
       ...(isContinuationTurn && known !== undefined
         ? { conversationId: known.conversationId, continueConversation: true }
@@ -356,7 +355,7 @@ export class TurnExecutor {
     let calls: EmulatedToolCall[] = []
     if (emulate) {
       const parsedCalls = parseToolCalls(result.text, parsed.tools ?? [])
-      calls = [...parsedCalls.calls, ...(result.toolCalls ?? [])]
+      calls = parsedCalls.calls
       visibleAnswerText = parsedCalls.text
       if (parsedCalls.text.trim() !== '' || calls.length > 0) markFirstToken()
     }

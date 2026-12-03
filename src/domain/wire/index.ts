@@ -9,9 +9,6 @@ export {
   CHAT_ENDPOINT,
   DEFAULT_BOT_ID,
   QUOTA_ENDPOINT,
-  TOOL_LOCAL_ACK_ENDPOINT,
-  TOOL_LOCAL_COMPLETE_ENDPOINT,
-  TOOL_LOCAL_UPLOAD_ENDPOINT,
   type ChatRequestOptions,
   type DoubaoAttachment,
   type DoubaoChatResult,
@@ -22,7 +19,6 @@ export {
   type DoubaoUsage,
   type StreamCallbacks,
   type StreamFrame,
-  type TaskEnvContext,
 } from './types.ts'
 
 export {
@@ -49,8 +45,6 @@ export {
 
 export {
   buildChatBody,
-  buildGeneralTaskParam,
-  taskModeEnabled,
   withImagePrefix,
   type BuildChatBodyRuntimeHints,
 } from './request-body.ts'

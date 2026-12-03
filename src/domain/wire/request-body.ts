@@ -2,14 +2,18 @@
  * Pure request body construction for Doubao's `/chat/completion` endpoint.
  * Zero Node I/O (uses Web Standard `crypto.randomUUID()`).
  *
+ * Task models (`isTaskModel(model.id)` or `options.taskMode === true`) use the
+ * `B-mode3` wire shape (ADR-0006): keep `mode_id: '3'`, `conversation_mode: 2`
+ * on first turn, 256k `model_extra_params`, `need_deep_think: 10001`, and
+ * `reasoning_effort`, while keeping `agent_mode: 2` and
+ * `general_task_param: { server_do_compare: true }` without any `Local_PC`
+ * runtime shell.
+ *
  * @module dsh-doubao-connect/domain/wire/request-body
  */
 import {
   CHAT_AGENT_MODE,
   DOUBAO_IMAGE_MODEL_ID,
-  TASK_AGENT_MODE,
-  TASK_RUNTIME_LOCAL_PC,
-  TASK_SANDBOX_AUTH_ALLOW_ALL,
   findDoubaoModel,
   findReasoningLevel,
   inputSkillOf,
@@ -22,22 +26,10 @@ import {
   DEFAULT_BOT_ID,
   type ChatRequestOptions,
   type DoubaoAttachment,
-  type TaskEnvContext,
 } from './types.ts'
 
 function nextUuid(): string {
   return globalThis.crypto.randomUUID()
-}
-
-/** Whether a request asks for local-PC task mode. */
-export function taskModeEnabled(
-  options: ChatRequestOptions,
-  taskEnvFlag?: string,
-): boolean {
-  if (options.taskMode !== undefined) return options.taskMode
-  if (isTaskModel(options.modelKey)) return true
-  if (taskEnvFlag === undefined) return false
-  return /^(1|true|on|yes)$/i.test(taskEnvFlag.trim())
 }
 
 /** Add the 「生成图片：」 prefix that Doubao's image skill requires. */
@@ -46,48 +38,6 @@ export function withImagePrefix(prompt: string, options: ChatRequestOptions = {}
   if (!isImageTurn) return prompt
   if (/^\s*(生成图片|生成一张|画一张|画个|绘制)/.test(prompt)) return prompt
   return `生成图片：${prompt}`
-}
-
-/** Build `ext.general_task_param` from host-provided `TaskEnvContext`. */
-export function buildGeneralTaskParam(
-  localMessageId: string,
-  env: TaskEnvContext,
-  prompt?: string,
-): Record<string, unknown> {
-  return {
-    thread_local_message_id: [localMessageId],
-    client_option: {
-      shared_folder_path: [env.workspace, env.agentWorkspace],
-      enable_sandbox: true,
-      os: env.os,
-      client_env_id: env.clientEnvId,
-      sandbox_id: `route-${nextUuid()}`,
-      workspace: env.workspace,
-      agent_workspace: {
-        agent_workspace: env.agentWorkspace,
-        local_skill_paths: [...env.localSkillPaths],
-      },
-      sandbox_auth_type: TASK_SANDBOX_AUTH_ALLOW_ALL,
-    },
-    runtime_type: TASK_RUNTIME_LOCAL_PC,
-    need_modify_conversation: false,
-    agent_task_param: {
-      runtime_type: TASK_RUNTIME_LOCAL_PC,
-      device_name: env.deviceName,
-      workspace: env.workspace,
-      local_device_id: env.localDeviceId,
-      local_app_id: env.localAppId,
-      sandbox_auth_type: TASK_SANDBOX_AUTH_ALLOW_ALL,
-    },
-    agent_task_param_change: {
-      runtime_changed: false,
-      device_changed: false,
-      sandbox_auth_type_changed: false,
-    },
-    ...(prompt !== undefined
-      ? { task_input_json: JSON.stringify({ text: prompt, files: [], skills: [] }) }
-      : {}),
-  }
 }
 
 function attachmentBlock(attachments: readonly DoubaoAttachment[]) {
@@ -126,19 +76,7 @@ function attachmentBlock(attachments: readonly DoubaoAttachment[]) {
   }
 }
 
-const FALLBACK_TASK_ENV: TaskEnvContext = {
-  workspace: '.',
-  agentWorkspace: '.doubao/agent_mode/workspace',
-  os: 'Windows',
-  deviceName: 'local',
-  clientEnvId: 'env-default',
-  localSkillPaths: [],
-  localDeviceId: '',
-  localAppId: '',
-}
-
 export interface BuildChatBodyRuntimeHints {
-  taskEnvFlag?: string
   deepThinkEnvFlag?: string
   modeIdEnvFlag?: string
   nowMs?: number
@@ -155,24 +93,16 @@ export function buildChatBody(
   const model = findDoubaoModel(options.modelKey)
   const resolvedLevel = resolveReasoningLevel(options.reasoningLevel)
   const level = findReasoningLevel(resolvedLevel?.id ?? options.reasoningLevel)
-  const task = taskModeEnabled(options, hints.taskEnvFlag)
   const taskModelSelected = isTaskModel(model.id) || options.taskMode === true
   const deepThink = options.deepThink === true
     || (options.deepThink === undefined && hints.deepThinkEnvFlag === '1')
   const needDeepThink = taskModelSelected && options.deepThink === undefined
     ? 10001
     : needDeepThinkValue(deepThink)
-  const agentMode = options.agentMode ?? (task ? TASK_AGENT_MODE : CHAT_AGENT_MODE)
+  const agentMode = options.agentMode ?? CHAT_AGENT_MODE
   const localMessageId = nextUuid()
-  const modeId = (options.modeId ?? hints.modeIdEnvFlag ?? '').trim() || (task ? '3' : '1')
-  const plainTaskParam = { server_do_compare: true }
-  const taskParam = task
-    ? buildGeneralTaskParam(
-        localMessageId,
-        options.taskEnv ?? FALLBACK_TASK_ENV,
-        taskModelSelected ? prompt : undefined,
-      )
-    : plainTaskParam
+  const modeId = (options.modeId ?? hints.modeIdEnvFlag ?? '').trim() || (taskModelSelected ? '3' : '1')
+  const taskParam = { server_do_compare: true }
   const modelExtraParams: Record<string, string> = taskModelSelected
     ? {
         input_token_limit: '256k',

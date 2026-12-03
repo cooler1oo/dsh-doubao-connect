@@ -8,8 +8,6 @@ import {
   CODE_RATE_LIMITED,
   DoubaoUpstreamError,
   buildChatBody as domainBuildChatBody,
-  buildGeneralTaskParam as domainBuildGeneralTaskParam,
-  taskModeEnabled as domainTaskModeEnabled,
   type ChatRequestOptions,
   type DoubaoChatResult,
   type StreamCallbacks,
@@ -19,11 +17,9 @@ import {
   RiskCircuitBlockedError,
   buildApiHeaders,
   buildApiQueryUrl,
-  readAccountFingerprint,
   type DoubaoCredentials,
   type WebFingerprint,
 } from '../account/index.ts'
-import { resolveTaskEnvContext } from './task-env.ts'
 import { UpstreamTransport } from './upstream-transport.ts'
 
 export interface DoubaoBrowserFingerprint {
@@ -69,26 +65,11 @@ export function buildQueryUrl(
   return buildApiQueryUrl(endpoint, toWebFingerprint(fingerprint), msToken)
 }
 
-export function taskModeEnabled(options: ChatRequestOptions): boolean {
-  return domainTaskModeEnabled(options, process.env.DSH_DOUBAO_CONNECT_TASK)
-}
-
-export function buildGeneralTaskParam(
-  localMessageId: string,
-  workspace: string,
-  prompt?: string,
-): Record<string, unknown> {
-  const env = resolveTaskEnvContext({ workspace }, readAccountFingerprint())
-  return domainBuildGeneralTaskParam(localMessageId, env, prompt)
-}
-
 export function buildChatBody(prompt: string, options: ChatRequestOptions = {}) {
-  const env = options.taskEnv ?? resolveTaskEnvContext(options, readAccountFingerprint())
   return domainBuildChatBody(
     prompt,
-    { ...options, taskEnv: env },
+    options,
     {
-      ...(process.env.DSH_DOUBAO_CONNECT_TASK === undefined ? {} : { taskEnvFlag: process.env.DSH_DOUBAO_CONNECT_TASK }),
       ...(process.env.DSH_DOUBAO_CONNECT_DEEP_THINK === undefined ? {} : { deepThinkEnvFlag: process.env.DSH_DOUBAO_CONNECT_DEEP_THINK }),
       ...(process.env.DSH_DOUBAO_CONNECT_MODE_ID === undefined ? {} : { modeIdEnvFlag: process.env.DSH_DOUBAO_CONNECT_MODE_ID }),
     },

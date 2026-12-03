@@ -5,18 +5,12 @@
  * @module dsh-doubao-connect/domain/wire/types
  */
 import type { DoubaoSkillName } from '../catalog/index.ts'
-import type { EmulatedToolCall, InboundTool } from '../tools/index.ts'
 import type { DoubaoContextWindowUsageView } from '../../shared/index.ts'
 
 export const CHAT_ENDPOINT = 'https://www.doubao.com/chat/completion'
 export const QUOTA_ENDPOINT =
   'https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/'
 export const ACCOUNT_ENDPOINT = 'https://www.doubao.com/passport/account/info/v2/'
-export const TOOL_LOCAL_ACK_ENDPOINT = 'https://www.doubao.com/alice/office/tool_local/msg/ack'
-export const TOOL_LOCAL_UPLOAD_ENDPOINT =
-  'https://www.doubao.com/alice/office/tool_local/upload_command_result'
-export const TOOL_LOCAL_COMPLETE_ENDPOINT =
-  'https://www.doubao.com/alice/office/tool_local/msg/complete'
 export const ACTION_BAR_BRIEF_LIST_ENDPOINT =
   'https://www.doubao.com/alice/slot/action_bar_v3/brief_list'
 
@@ -75,22 +69,9 @@ export interface DoubaoChatResult {
   messageId?: string
   reasoningText?: string
   thinking: boolean
-  toolCalls?: EmulatedToolCall[]
   images: DoubaoImage[]
   intentionAgent?: string
   telemetry?: DoubaoUpstreamTelemetry
-}
-
-/** Host-provided environment metadata for `general_task_param` (keeps domain pure). */
-export interface TaskEnvContext {
-  workspace: string
-  agentWorkspace: string
-  os: string
-  deviceName: string
-  clientEnvId: string
-  localSkillPaths: readonly string[]
-  localDeviceId: string
-  localAppId: string
 }
 
 /** Per-request knobs for `buildChatBody`. */
@@ -103,13 +84,9 @@ export interface ChatRequestOptions {
   taskMode?: boolean
   deepThink?: boolean
   continueConversation?: boolean
-  workspace?: string
-  declaredTools?: readonly InboundTool[]
   attachments?: readonly DoubaoAttachment[]
   /** Optional explicit mode id override (e.g. from `DSH_DOUBAO_CONNECT_MODE_ID`). */
   modeId?: string
-  /** Optional host environment context for task-mode payloads. */
-  taskEnv?: TaskEnvContext
 }
 
 export interface StreamFrame {
