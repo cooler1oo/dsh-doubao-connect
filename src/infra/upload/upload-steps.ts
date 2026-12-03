@@ -16,11 +16,7 @@ import {
   DoubaoUpstreamError,
   SUPPORTED_INLINE_IMAGE_MIME_EXT,
 } from '../../domain/wire/index.ts'
-import type {
-  AccountSession,
-  StsUploadTicket,
-  TosObjectMetadata,
-} from '../account/index.ts'
+import type { AccountSession, StsUploadTicket, TosObjectMetadata } from '../account/index.ts'
 import { amzDateNow, signImageX } from './sigv4.ts'
 
 const PREPARE_ENDPOINT = 'https://www.doubao.com/alice/resource/prepare_upload'
@@ -34,7 +30,7 @@ const URI_STATUS_OK = 2000
 const DEFAULT_STS_TTL_MS = 10 * 60 * 1000
 
 /** Moderation text patterns classified as `content_blocked` on 4xx / business errors. */
-const MODERATION_PATTERN = /审核|违规|敏感内容|敏感词|涉嫌|review_state["']?\s*[:=]\s*[2-9]|risk[\s_-]?reject/i
+const MODERATION_PATTERN = /审核|违规|敏感内容|敏感词|涉嫌|review_state["']?\s*[:=]\s*["']?[2-9]|risk[\s_-]?reject/i
 
 export interface AppliedUpload {
   storeUri: string
@@ -80,6 +76,26 @@ export function stepFailure(
       ...(meta.kind === undefined ? {} : { kind: meta.kind }),
     },
   )
+}
+
+function findBlockedReviewState(value: unknown, depth = 0): number | undefined {
+  if (depth > 8 || value === null || typeof value !== 'object') return undefined
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findBlockedReviewState(item, depth + 1)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  const rawReview = record.review_state
+  const numReview = typeof rawReview === 'number' ? rawReview : typeof rawReview === 'string' && /^\d+$/.test(rawReview.trim()) ? Number(rawReview.trim()) : undefined
+  if (numReview !== undefined && numReview >= 2) return numReview
+  for (const child of Object.values(record)) {
+    const found = findBlockedReviewState(child, depth + 1)
+    if (found !== undefined) return found
+  }
+  return undefined
 }
 
 function parseTimestampMs(raw: unknown): number | undefined {
@@ -128,10 +144,13 @@ function checkBusinessCode(
     triggerRiskCircuit(ctx, name, msg ?? 'risk slider challenge')
   }
   if (numeric === CODE_SESSION_DEAD) {
-    throw stepFailure(name, `登录态失效（${CODE_SESSION_DEAD}）${msg ?? ''}`.trim(), {
+    ctx.session.invalidateEpoch(ctx.capturedEpoch, { clearDiskCredentials: true })
+    const err = stepFailure(name, `登录态失效（${CODE_SESSION_DEAD}）${msg ?? ''}`.trim(), {
       code: CODE_SESSION_DEAD,
       kind: 'session_dead',
     })
+    ctx.abortAll(err)
+    throw err
   }
 }
 
@@ -410,10 +429,14 @@ export async function preHandleAttachment(
   })
   const response = await sendRequest(ctx, url, { method: 'POST', headers, body }, '消息预处理')
   ctx.session.absorbSetCookies(ctx.capturedEpoch, response.headers)
-  const payload = await readJsonResponse<{ code?: number; msg?: string }>('消息预处理', response)
+  const payload = await readJsonResponse<{ code?: number; msg?: string; data?: unknown }>('消息预处理', response)
   checkBusinessCode(ctx, '消息预处理', payload.code, payload.msg)
   if (payload.code !== undefined && payload.code !== 0) {
     const detail = `业务码 ${String(payload.code)} ${payload.msg ?? ''}`.trim()
     throw stepFailure('消息预处理', detail, MODERATION_PATTERN.test(detail) ? { kind: 'content_blocked' } : {})
+  }
+  const reviewState = findBlockedReviewState(payload)
+  if (reviewState !== undefined) {
+    throw stepFailure('消息预处理', `图片未通过内容审核（review_state=${reviewState}）`, { kind: 'content_blocked' })
   }
 }
