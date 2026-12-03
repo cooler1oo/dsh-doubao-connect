@@ -12,7 +12,6 @@ import {
   dedupeCalls,
   parseToolCalls,
   toolResultAsText,
-  taskWorkspaceOperationsToDshCalls,
   TOOL_FENCE_LANGUAGE,
 } from '../src/domain/tools/index.ts'
 
@@ -155,50 +154,6 @@ describe('parseToolCalls', () => {
   })
 })
 
-describe('taskWorkspaceOperationsToDshCalls', () => {
-  it('maps a native write only to a declared compatible DSH write function', () => {
-    const allowed = [{ type: 'function', function: { name: 'write', parameters: { type: 'object', properties: { file_path: { type: 'string' }, content: { type: 'string' } }, required: ['file_path', 'content'], additionalProperties: false } } }]
-    const result = taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'write_file', path: 'src/example.ts', mode: 'replace', content: 'export {}' }] }, allowed)
-    expect(result.reason).toBeUndefined()
-    expect(result.calls).toHaveLength(1)
-    expect(result.calls[0]?.name).toBe('write')
-    expect(JSON.parse(result.calls[0]!.arguments)).toEqual({ file_path: 'src/example.ts', content: 'export {}' })
-  })
-  it('routes task operations into run_code when that is the only declared tool', () => {
-    // PTC turns declare exactly one tool; without this the whole turn is refused.
-    const allowed = [{ type: 'function', function: { name: 'run_code', parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } } } } }]
-    const init = taskWorkspaceOperationsToDshCalls({
-      operations: [
-        { type: 'ensure_dir', path: '.sessions/s1/memory' },
-        { type: 'ensure_file', path: '.sessions/s1/board.md' },
-      ],
-    }, allowed)
-    expect(init.reason).toBeUndefined()
-    expect(init.calls).toHaveLength(1)
-    expect(init.calls[0]?.name).toBe('run_code')
-    const initArgs = JSON.parse(init.calls[0]!.arguments)
-    expect(initArgs.code).toContain('mkdir')
-    expect(initArgs.code).toContain('.sessions/s1/memory')
-
-    // mode:"append" is how a task turn appends to its own trajectory file; it
-    // must become appendFile, never writeFile, or the log is truncated.
-    const append = taskWorkspaceOperationsToDshCalls({
-      operations: [{ type: 'write_file', path: '.sessions/s1/trajectory.jsonl', mode: 'append', content: '{"role":"assistant"}' }],
-    }, allowed)
-    expect(append.calls).toHaveLength(1)
-    const appendCode = JSON.parse(append.calls[0]!.arguments).code
-    expect(appendCode).toContain('appendFile')
-    expect(appendCode).not.toContain('writeFile(')
-
-    // The same path guard still applies inside the generated program.
-    expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'write_file', path: '../escape', mode: 'replace', content: 'x' }] }, allowed).calls).toEqual([])
-  })
-
-  it('rejects traversal paths, undeclared tools, and unknown operations', () => {
-    expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'write_file', path: '../outside', mode: 'replace', content: 'x' }] }, []).calls).toEqual([])
-    expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'run_shell', command: 'x' }] }, []).calls).toEqual([])
-  })
-})
 describe('dedupeCalls', () => {
   it('keeps first occurrence per name+arguments', () => {
     const calls = [

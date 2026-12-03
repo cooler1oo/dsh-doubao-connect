@@ -309,12 +309,7 @@ describe('summary CoT, thinking_block titles, and id-less CHUNK_DELTA extraction
       'fetch',
       vi.fn(async (input: string | URL) => {
         const url = String(input)
-        if (url.includes('/tool_local/msg/ack')) {
-          return new Response(
-            JSON.stringify({ code: 0, data: { msgs: [{ body: { agent_finished: {} } }] } }),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          )
-        }
+        expect(url).not.toContain('/tool_local/')
         return sseResponse([
           frame('SSE_ACK', { ack_client_meta: { conversation_id: 'conv-task-text' } }),
           frame('STREAM_MSG_NOTIFY', {

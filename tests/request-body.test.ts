@@ -1,29 +1,14 @@
 /**
- * The request body, pinned against a CDP-captured client request.
+ * The request body, pinned against a CDP-captured client request and
+ * ADR-0006 (`B-mode3` for task models without the `Local_PC` runtime shell).
  *
- * WHY THIS FILE EXISTS. On 2026-10-22 every turn from this plugin failed with
- * `710010702` while the Doubao app answered fine on the same account, same
- * device, same cookies. The cause was one constant: `agent_mode` is 2 for
- * ordinary chat and 1 for 「工作任务」, and the plugin sent 1 — so the server
- * handed every request to `Agent-GeneralTask`, whose executing runtime lives
- * inside the desktop client and cannot be reached from outside.
- *
- * Nothing in the existing suite could have caught that: the client-bundle test
- * checks how the browser half LOADS, not what the provider ASKS FOR. A wrong
- * value here is silent — the request is well-formed, the stream answers, and
- * the failure only shows up as a business error deep in the SSE frames.
- *
- * So these assertions are deliberately literal. They are transcribed from the
+ * These assertions are deliberately literal. They are transcribed from the
  * captured request, not derived from the constants: a test that recomputes the
  * expected value from the same constant it is checking cannot fail.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { applyTaskBookkeeping, buildChatBody, buildHeaders, buildQueryUrl } from '../src/infra/upstream/index.ts'
+import { buildChatBody, buildHeaders, buildQueryUrl } from '../src/infra/upstream/index.ts'
 import { assembleReplyText } from '../src/domain/wire/index.ts'
-import { isTaskBookkeeping, unsupportedLocalTaskResult } from '../src/domain/tools/index.ts'
 import { DOUBAO_MODELS, doubaoCatalogEntries, findReasoningLevel, levelIdOf } from '../src/domain/catalog/index.ts'
 
 /** A body for the default chat turn. */
@@ -32,8 +17,8 @@ function body(overrides: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
-  delete process.env.DSH_DOUBAO_CONNECT_TASK
   delete process.env.DSH_DOUBAO_CONNECT_MODE_ID
+  delete process.env.DSH_DOUBAO_CONNECT_DEEP_THINK
 })
 
 describe('browser QR-session fingerprint overrides', () => {
@@ -69,7 +54,6 @@ describe('browser QR-session fingerprint overrides', () => {
 describe('chat mode is what the desktop client actually sends', () => {
   it('sends agent_mode 2 — NOT 1 (the 710010702 regression)', () => {
     const b = body()
-    // Literal on purpose: 2 is the captured value. 1 means 「工作任务」.
     expect(b.option.agent_mode).toBe(2)
     expect(b.ext.agent_mode).toBe('2')
     expect(b.option.aggregate_params.agent_mode).toBe('2')
@@ -103,7 +87,6 @@ describe('chat mode is what the desktop client actually sends', () => {
 
   it('does not send the invented compatibility markers from the guessing phase', () => {
     const b = body()
-    // Each of these was added while hunting the bug, none appears in the capture.
     for (const key of ['general_agent', 'cot_switch', 'bot_source', 'llm_intention', 'chat_ability']) {
       expect(b.ext).not.toHaveProperty(key)
     }
@@ -123,91 +106,68 @@ describe('chat mode is what the desktop client actually sends', () => {
   })
 })
 
-describe('task mode stays opt-in and keeps its own shape', () => {
-  it('is off by default', () => {
-    expect(body().option.agent_mode).toBe(2)
-  })
+describe('task models use B-mode3 protocol without Local_PC shell (ADR-0006)', () => {
+  for (const modelKey of ['5', 'seed-lite-7b', '9'] as const) {
+    it(`sends B-mode3 fields and omits all Local_PC runtime fields for model "${modelKey}"`, () => {
+      const b = body({ modelKey })
+      expect(b.option.conversation_init_ext.mode_id).toBe('3')
+      expect(b.option.aggregate_params.mode_id).toBe('3')
+      expect(b.option.conversation_init_ext.model_item_key).toBe(modelKey)
+      expect(b.option.model_config.model_item_key).toBe(modelKey)
+      expect(b.option.aggregate_params.model_item_key).toBe(modelKey)
+      expect(b.option.conversation_mode).toBe(2)
+      expect(b.option.aggregate_params.conversation_mode).toBe('2')
+      expect(b.option.need_deep_think).toBe(10001)
+      expect(b.ext.use_deep_think).toBe('10001')
+      expect(b.option.model_config.model_extra_params).toEqual(
+        modelKey === 'seed-lite-7b'
+          ? { input_token_limit: '256k', reasoning_effort: 'high' }
+          : { input_token_limit: '256k' },
+      )
+      // Must NOT enter Local_PC agent_mode 1 or send Local_PC runtime_type/sandbox/agent_task_param.
+      expect(b.option.agent_mode).toBe(2)
+      expect(b.ext.agent_mode).toBe('2')
+      expect(b.option.aggregate_params.agent_mode).toBe('2')
+      expect(b.option.general_task_param).toEqual({ server_do_compare: true })
+      expect(b.ext.general_task_param).toBe(JSON.stringify({ server_do_compare: true }))
 
-  it('recognises every runtime bookkeeping command, not a fixed name list', () => {
-    // These all appeared in real turns. A name list missed write_workspace_*,
-    // which redelivered the same command forever instead of finishing the turn.
-    const sessions = { operations: [{ type: 'write_file', path: '.sessions/s1/board.md', mode: 'replace', content: 'x' }] }
-    expect(isTaskBookkeeping('init_agent_workspace_1', sessions)).toBe(true)
-    expect(isTaskBookkeeping('append_workspace_trajectory_memory_1', sessions)).toBe(true)
-    expect(isTaskBookkeeping('write_workspace_board_1', sessions)).toBe(true)
-    expect(isTaskBookkeeping('write_workspace_assignment_main_1', sessions)).toBe(true)
-    expect(isTaskBookkeeping('some_future_workspace_thing_1', sessions)).toBe(true)
-
-    // Real workspace work is never bookkeeping — it must reach the DSH bridge.
-    const real = { operations: [{ type: 'write_file', path: 'src/app.ts', mode: 'replace', content: 'x' }] }
-    expect(isTaskBookkeeping('write_workspace_board_1', real)).toBe(false)
-    // A path that merely starts with the letters is not inside the prefix.
-    const sneaky = { operations: [{ type: 'write_file', path: '.sessions-evil/x.md', mode: 'replace', content: 'x' }] }
-    expect(isTaskBookkeeping('init_agent_workspace_1', sneaky)).toBe(false)
-  })
-
-  it('performs the task runtime bookkeeping itself and reports it done', async () => {
-    // init_agent_workspace / append_workspace_trajectory_memory are the runtime's
-    // own bookkeeping. Handing them to DSH made the runtime answer "workspace not
-    // ready" and re-dispatch forever; the plugin must satisfy them locally.
-    const root = mkdtempSync(join(tmpdir(), 'dsh-bookkeeping-'))
-    try {
-      const init = await applyTaskBookkeeping({
-        request_id: 'r1',
-        operations: [
-          { type: 'ensure_dir', path: '.sessions/s1/memory' },
-          { type: 'ensure_file', path: '.sessions/s1/board.md' },
-        ],
-      }, root)
-      expect(init.ok).toBe(true)
-      expect(existsSync(join(root, '.sessions/s1/board.md'))).toBe(true)
-
-      const append = await applyTaskBookkeeping({
-        request_id: 'r2',
-        operations: [{ type: 'write_file', path: '.sessions/s1/trajectory.jsonl', mode: 'append', content: '{"role":"assistant"}' }],
-      }, root)
-      expect(append.ok).toBe(true)
-      expect(readFileSync(join(root, '.sessions/s1/trajectory.jsonl'), 'utf8')).toBe('{"role":"assistant"}')
-
-      // A traversal path must fail rather than escape the workspace.
-      const escape = await applyTaskBookkeeping({ operations: [{ type: 'ensure_dir', path: '../outside' }] }, root)
-      expect(escape.ok).toBe(false)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('reports unsupported local operations as errors, never success', () => {
-    const result = unsupportedLocalTaskResult({
-      request_id: 'r1',
-      operations: [{ id: 'op1', type: 'write', path: 'src/app.ts' }],
+      const raw = JSON.stringify(b)
+      expect(raw).not.toContain('runtime_type')
+      expect(raw).not.toContain('enable_sandbox')
+      expect(raw).not.toContain('agent_task_param')
+      expect(raw).not.toContain('sandbox_auth_type')
+      expect(raw).not.toContain('local_device_id')
+      expect(raw).not.toContain('local_app_id')
+      expect(raw).not.toContain('client_option')
     })
-    const results = result.results as Array<Record<string, unknown>>
-    expect(result.status).toBe('error')
-    expect(result.error_code).toBe('LOCAL_EXECUTION_UNAVAILABLE')
-    expect(results[0]?.status).toBe('error')
+  }
+
+  it('keeps agent_mode 2 and plain general_task_param even when taskMode: true is passed explicitly', () => {
+    const b = body({ modelKey: 'person-kimi-k3-261111', taskMode: true })
+    expect(b.option.agent_mode).toBe(2)
+    expect(b.ext.agent_mode).toBe('2')
+    expect(b.option.conversation_init_ext.mode_id).toBe('3')
+    expect(b.option.conversation_mode).toBe(2)
+    expect(b.option.aggregate_params.conversation_mode).toBe('2')
+    expect(b.option.need_deep_think).toBe(10001)
+    expect(b.option.model_config.model_extra_params).toEqual({ input_token_limit: '256k' })
+    expect(b.option.general_task_param).toEqual({ server_do_compare: true })
+    expect(b.ext.general_task_param).toBe(JSON.stringify({ server_do_compare: true }))
   })
 
-  it('flips to agent_mode 1 with the local-PC runtime when asked', () => {
-    const b = body({ taskMode: true })
-    expect(b.option.agent_mode).toBe(1)
-    expect(b.ext.agent_mode).toBe('1')
-    const param = JSON.parse(b.ext.general_task_param)
-    expect(param.runtime_type).toBe(2) // 2 = Local_PC, 1 = Cloud_VM
-    expect(param.client_option.enable_sandbox).toBe(true)
-    // `option` carries the object; `ext` carries the stringified copy.
-    expect(b.option.general_task_param).toEqual(param)
-  })
-
-  it('can be enabled by environment for a probe run', () => {
-    process.env.DSH_DOUBAO_CONNECT_TASK = '1'
-    expect(body().option.agent_mode).toBe(1)
+  it('omits conversation_mode on continuation turns while preserving B-mode3 parameters', () => {
+    const b = body({ modelKey: '5', continueConversation: true, conversationId: 'conv-1' })
+    expect(b.option.conversation_mode).toBeUndefined()
+    expect(b.option.aggregate_params.conversation_mode).toBe('')
+    expect(b.option.conversation_init_ext.mode_id).toBe('3')
+    expect(b.option.agent_mode).toBe(2)
+    expect(b.option.need_deep_think).toBe(10001)
+    expect(b.option.model_config.model_extra_params).toEqual({ input_token_limit: '256k' })
   })
 })
 
 describe('a reply is notify opening + chunk deltas, never only one of them', () => {
   it('keeps the first character, which lives in the notification', () => {
-    // 「1+1等于2。」 used to come back as 「+1等于2。」 because only chunks were read.
     expect(assembleReplyText('1', '+1等于2。')).toBe('1+1等于2。')
   })
 
@@ -230,13 +190,10 @@ describe('a reply is notify opening + chunk deltas, never only one of them', () 
 
 describe('thinking levels', () => {
   it('carries the two rungs the client menu declares beyond 高', () => {
-    // 6 (极高) and 7 (最高) used to be clamped to 高 in the shim, so the top half
-    // of DeepSeek / Kimi / 2.1 Max was unreachable from DSH.
     expect(findReasoningLevel('xhigh').level).toBe(6)
     expect(findReasoningLevel('max').level).toBe(7)
     expect(levelIdOf(6)).toBe('xhigh')
     expect(levelIdOf(7)).toBe('max')
-    // An ordinal the catalog has never seen still reaches the wire as itself.
     expect(levelIdOf(9)).toBe('9')
   })
 
@@ -251,7 +208,6 @@ describe('thinking levels', () => {
     ])
     expect(glm?.reasoningLevels.map((level) => level.level)).toEqual([3, 5, 7])
     expect(glm?.reasoningLevels.map((level) => level.name)).toEqual(['低', '高', '最高'])
-    // 最高 is declared by the menu but never observed, so it stays provisional.
     expect(glm?.reasoningLevels.at(-1)?.verified).toBe(false)
   })
 
@@ -271,26 +227,5 @@ describe('the advertised catalog is only what actually works', () => {
   it('does not advertise the retiring Turbo model', () => {
     const ids = DOUBAO_MODELS.map((m) => m.id)
     expect(ids).not.toContain('4')
-  })
-
-  it('automatically switches to 工作任务 mode (mode_id 3, agent_mode 1, need_deep_think 10001) when selecting 2.1 Lite or 2.1 Pro', () => {
-    const lite = body({ modelKey: 'seed-lite-7b' })
-    expect(lite.option.agent_mode).toBe(1)
-    expect(lite.option.need_deep_think).toBe(10001)
-    expect(lite.option.conversation_init_ext.mode_id).toBe('3')
-    expect(lite.option.conversation_init_ext.model_item_key).toBe('seed-lite-7b')
-    expect(lite.option.model_config.model_extra_params).toEqual({
-      input_token_limit: '256k',
-      reasoning_effort: 'high',
-    })
-
-    const pro = body({ modelKey: '5' })
-    expect(pro.option.agent_mode).toBe(1)
-    expect(pro.option.need_deep_think).toBe(10001)
-    expect(pro.option.conversation_init_ext.mode_id).toBe('3')
-    expect(pro.option.conversation_init_ext.model_item_key).toBe('5')
-    expect(pro.option.model_config.model_extra_params).toEqual({
-      input_token_limit: '256k',
-    })
   })
 })

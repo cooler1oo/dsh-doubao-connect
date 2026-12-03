@@ -9,9 +9,9 @@
  *  3. `cli-doctor` parses `--force`, defaults to cached quota during cooldown,
  *     only probes upstream with `--force`, and uses accurate Fail-Closed
  *     `fingerprint_missing` copy.
- *  4. Lane A internal retries (`710010702` fallback in `UpstreamTransport` and
- *     `710020202` continuation retry in `TurnExecutor`) invoke non-reentrant
- *     inter-attempt throttling (`2000ms + 0..400ms` jitter) via `lease.waitRetryDelay()`.
+ *  4. Lane A internal retries (`710020202` continuation retry in `TurnExecutor`)
+ *     invoke non-reentrant inter-attempt throttling (`2000ms + 0..400ms` jitter)
+ *     via `lease.waitRetryDelay()`.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -287,51 +287,6 @@ describe('Review Fix #1: shared AccountSessionProvider, relogin epoch++ & cooldo
 })
 
 describe('Review Fix #2: Lane A inter-attempt throttling (2000ms + 0..400ms jitter, non-reentrant)', () => {
-  it('UpstreamTransport 710010702 fallback calls lease.waitRetryDelay() without re-entering withTurnSlot', async () => {
-    const sleepCalls: number[] = []
-    let nowMs = 10_000
-    const session = new AccountSession({
-      accountId: 'retry-transport',
-      credentialsPath: join(dir, 'creds.dat'),
-      riskStatePath: join(dir, 'circuit.json'),
-      minIntervalMs: 2_000,
-      jitterMaxMs: 400,
-      now: () => nowMs,
-      random: () => 0.5, // +200ms jitter -> 2200ms total
-      sleep: async (ms) => {
-        sleepCalls.push(ms)
-        nowMs += ms
-      },
-      loadCredentials: () => makeCredentials('tr'),
-      loadFingerprint: () => makeFingerprint(),
-    })
-
-    let chatCalls = 0
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (!url.includes('/chat/completion')) {
-        return new Response(JSON.stringify({ code: 0, data: {} }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
-      }
-      chatCalls += 1
-      return chatCalls === 1
-        ? sseErrorResponse(710010702, 'agent_err_real_answer')
-        : sseOkResponse('plain fallback reply')
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const transport = new UpstreamTransport()
-    const result = await session.withTurnSlot(undefined, (lease) =>
-      transport.sendTurn(lease, session, 'hello', { taskMode: true }),
-    )
-
-    expect(result.text).toBe('plain fallback reply')
-    expect(chatCalls).toBe(2)
-    expect(sleepCalls).toEqual([2_200])
-  })
-
   it('TurnExecutor 710020202 continuation retry calls lease.waitRetryDelay() without re-entering withTurnSlot', async () => {
     const sleepCalls: number[] = []
     let nowMs = 20_000

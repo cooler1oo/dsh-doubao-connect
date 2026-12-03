@@ -117,8 +117,8 @@ console.log('\n=== 2. streamChat & UpstreamTransport: option -> buildChatBody ==
     ok(!/modelKey\s*[:=]\s*['"]/.test(body), 'does not hardcode a modelKey inside streamChat')
   }
   const transport = src['upstream-transport.ts']
-  ok(/buildChatBody\(\s*prompt,\s*\{\s*\.\.\.options,/.test(transport),
-    'UpstreamTransport.sendOnce spreads options unchanged into buildChatBody')
+  ok(/buildChatBody\(\s*prompt,\s*(?:options|\{\s*\.\.\.options),/.test(transport),
+    'UpstreamTransport.sendOnce forwards options unchanged into buildChatBody')
 }
 
 console.log('\n=== 3. buildChatBody: option -> all model_item_key mirrors ===')
