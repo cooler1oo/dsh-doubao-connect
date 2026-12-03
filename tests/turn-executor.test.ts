@@ -288,4 +288,55 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
       await shim.close()
     }
   })
+
+  it('toolEmulation 开启时流式阶段不透传原始 onText，避免 doubao-tool 代码块泄露与正文重复', async () => {
+    const session = makeSession()
+    const provider = new SingleAccountSessionProvider(session)
+    const streamedChunks: string[] = []
+    const transport = {
+      sendTurn: vi.fn(async (_lease, _sess, _prompt, options) => {
+        const raw = '先查一下仓库。\n\n```doubao-tool\n{"name":"run_code","arguments":{"code":"1+1"}}\n```'
+        options?.callbacks?.onText?.(raw)
+        return {
+          text: raw,
+          images: [],
+          conversationId: 'conv-emul-1',
+        }
+      }),
+    }
+    const executor = new TurnExecutor({
+      sessionProvider: provider,
+      sessions: new ConversationStore(),
+      stats: new DoubaoStatsTracker(),
+      transport: transport as never,
+      fetchQuota: vi.fn(async () => ({ exhausted: false } as never)),
+      getLiveModels: () => [],
+      toolEmulation: () => true,
+    })
+
+    const turn = await executor.execute({
+      request: {
+        model: 'doubao-seed-2.0-code',
+        stream: true,
+        messages: [{ role: 'user', content: '查仓库' }],
+        tools: [{
+          type: 'function',
+          function: {
+            name: 'run_code',
+            parameters: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+          },
+        }],
+      },
+      callbacks: {
+        onText: (d) => { streamedChunks.push(d) },
+      },
+    })
+
+    expect(streamedChunks).toEqual([])
+    expect(turn.emulate).toBe(true)
+    expect(turn.visibleAnswerText).toBe('先查一下仓库。')
+    expect(turn.visibleAnswerText).not.toContain('doubao-tool')
+    expect(turn.toolCalls).toHaveLength(1)
+    expect(turn.toolCalls[0]?.name).toBe('run_code')
+  })
 })

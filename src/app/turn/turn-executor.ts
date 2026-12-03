@@ -281,7 +281,8 @@ export class TurnExecutor {
           input.callbacks?.onThinking?.(d)
         },
         onText: (d) => {
-          if (!emulate && d !== '') {
+          if (emulate) return
+          if (d !== '') {
             emittedAnyDelta = true
             markFirstToken()
           }
