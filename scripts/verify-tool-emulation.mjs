@@ -3,7 +3,7 @@
 // 注意范围：本脚本验证的是 **协议链路**（工具清单有没有进提示词、回复围栏有没
 // 有被解析成标准 tool_calls、回填结果后能否续到结论）。它**不执行**任何工具 —
 // 第 2 轮喂的是写死的假结果。真实执行在 DSH 宿主侧，由 Harness 负责。
-import { createDoubaoShim } from '../lib/index.js'
+import { createDoubaoShim } from '../src/app/shim/index.ts'
 
 const shim = createDoubaoShim({ toolEmulation: () => true })
 const base = await shim.baseUrl()

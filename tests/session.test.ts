@@ -17,9 +17,9 @@ import {
   isContinuation,
   sessionKeyOf,
   type SessionState,
-} from '../src/doubao-session.ts'
-import { DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure } from '../src/doubao-upstream.ts'
-import { buildPrompt, fitPromptToByteBudget, overflowIfOversized } from '../src/doubao-shim.ts'
+} from '../src/domain/session/index.ts'
+import { DoubaoUpstreamError, classifyDoubaoFailure, isInvalidParamFailure } from '../src/domain/wire/index.ts'
+import { buildPrompt, fitPromptToByteBudget, overflowIfOversized } from '../src/domain/wire/index.ts'
 
 const first = { role: 'user', content: '第一句话' }
 

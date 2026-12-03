@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { streamChat } from '../src/doubao-upstream.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { invalidateRenewals, streamChat } from '../src/infra/upstream/index.ts'
 
 const credentials: DoubaoCredentials = {
   ok: true,
@@ -32,9 +32,15 @@ let saved: Record<string, string | undefined> = {}
 
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'dsh-identity-'))
-  saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME }
+  saved = {
+    USERPROFILE: process.env.USERPROFILE,
+    HOME: process.env.HOME,
+    DSH_DOUBAO_CONNECT_FINGERPRINT_FILE: process.env.DSH_DOUBAO_CONNECT_FINGERPRINT_FILE,
+  }
+  delete process.env.DSH_DOUBAO_CONNECT_FINGERPRINT_FILE
   process.env.USERPROFILE = home
   process.env.HOME = home
+  invalidateRenewals()
   mkdirSync(join(home, '.dsh'), { recursive: true })
   writeFileSync(join(home, '.dsh', 'dsh-doubao-connect-browser-fingerprint.json'), JSON.stringify({
     userAgent: 'Mozilla/5.0 Chrome/157 TestAgent',
@@ -46,10 +52,11 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(home, { recursive: true, force: true })
-  for (const key of ['USERPROFILE', 'HOME'] as const) {
+  for (const key of ['USERPROFILE', 'HOME', 'DSH_DOUBAO_CONNECT_FINGERPRINT_FILE'] as const) {
     if (saved[key] === undefined) delete process.env[key]
     else process.env[key] = saved[key]
   }
+  invalidateRenewals()
 })
 
 async function capturedChatRequest(taskMode: boolean): Promise<{ url: string; headers: Record<string, string> }> {

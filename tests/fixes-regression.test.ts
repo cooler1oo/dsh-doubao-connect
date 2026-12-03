@@ -3,21 +3,16 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/doubao-catalog.ts'
-import { buildImagePrompt, createDoubaoShim, requestOptions } from '../src/doubao-shim.ts'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { streamChat } from '../src/doubao-upstream.ts'
-import { evaluateQuotaExhausted, invalidateQuotaCache } from '../src/doubao-quota.ts'
-import {
-  invalidateDiscovery,
-  liveModels,
-  parseBriefListResponse,
-  readPreferencesEntries,
-  refreshDiscovery,
-} from '../src/doubao-discovery.ts'
-import { setProfileOverride } from '../src/doubao-profile.ts'
-import { createDoubaoAdapter } from '../src/doubao-adapter.ts'
-import { registerDoubaoCatalogRoute, WRITE_HEADER } from '../src/doubao-status.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/domain/catalog/index.ts'
+import { buildImagePrompt } from '../src/domain/wire/index.ts'
+import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { streamChat } from '../src/infra/upstream/index.ts'
+import { evaluateQuotaExhausted, invalidateQuotaCache } from '../src/infra/quota/index.ts'
+import { invalidateDiscovery, liveModels, parseBriefListResponse, readPreferencesEntries, refreshDiscovery } from '../src/infra/discovery/index.ts'
+import { setProfileOverride } from '../src/infra/account/index.ts'
+import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
+import { registerDoubaoCatalogRoute, WRITE_HEADER } from '../src/app/status/index.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 const credentials: DoubaoCredentials = {

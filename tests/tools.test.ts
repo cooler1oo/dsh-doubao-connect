@@ -14,7 +14,7 @@ import {
   toolResultAsText,
   taskWorkspaceOperationsToDshCalls,
   TOOL_FENCE_LANGUAGE,
-} from '../src/doubao-tools.ts'
+} from '../src/domain/tools/index.ts'
 
 const tools = [
   { type: 'function', function: { name: 'read_file', description: '读取文件', parameters: { type: 'object', properties: { path: { type: 'string' } } } } },

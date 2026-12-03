@@ -11,12 +11,12 @@
  */
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/doubao-catalog.ts'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { toPiModel } from '../src/doubao-adapter.ts'
-import { DOUBAO_MODELS } from '../src/doubao-catalog.ts'
-import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
-import { signImageX } from '../src/doubao-upload.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/domain/catalog/index.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { toPiModel } from '../src/app/adapter/index.ts'
+import { DOUBAO_MODELS } from '../src/domain/catalog/index.ts'
+import { createDoubaoShim, type DoubaoShim } from '../src/app/shim/index.ts'
+import { signImageX } from '../src/infra/upload/index.ts'
 
 vi.mock('../src/doubao-profile.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/doubao-profile.ts')>()
@@ -357,9 +357,11 @@ describe('image input end to end (four step chain)', () => {
     })
     expect(response.status).toBe(200)
 
-    // 每张图各走一遍完整四步链路。
-    expect(wire.calls.filter((c) => c.url.includes('/alice/resource/prepare_upload'))).toHaveLength(2)
-    expect(wire.calls.filter((c) => c.url.includes('Action=ApplyImageUpload'))).toHaveLength(2)
+    // ADR-0005：同轮复用 STS 票据（只调 1 次 prepare_upload），同 md5 跳过重复 TOS 上传，
+    // 但每张图仍新签 identifier 并各执行 1 次 pre_handle_v2_without_conv。
+    expect(wire.calls.filter((c) => c.url.includes('/alice/resource/prepare_upload'))).toHaveLength(1)
+    expect(wire.calls.filter((c) => c.url.includes('Action=ApplyImageUpload'))).toHaveLength(1)
+    expect(wire.calls.filter((c) => c.url.includes('/alice/message/pre_handle_v2_without_conv'))).toHaveLength(2)
 
     const chatBody = JSON.parse(findCall(wire, '/chat/completion').body) as any
     const blocks = chatBody.messages[0].content_block as any[]

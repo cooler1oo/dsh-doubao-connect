@@ -14,10 +14,10 @@
  * rejected continuation still recovers inside the same turn.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDoubaoAdapter } from '../src/doubao-adapter.ts'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { DOUBAO_PROVIDER } from '../src/doubao-catalog.ts'
-import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
+import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { DOUBAO_PROVIDER } from '../src/domain/catalog/index.ts'
+import { createDoubaoShim, type DoubaoShim } from '../src/app/shim/index.ts'
 
 const realFetch = globalThis.fetch
 

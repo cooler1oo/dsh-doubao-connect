@@ -21,8 +21,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyTaskBookkeeping, assembleReplyText, buildChatBody, buildHeaders, buildQueryUrl, isTaskBookkeeping, unsupportedLocalTaskResult } from '../src/doubao-upstream.ts'
-import { DOUBAO_MODELS, doubaoCatalogEntries, findReasoningLevel, levelIdOf } from '../src/doubao-catalog.ts'
+import { applyTaskBookkeeping, buildChatBody, buildHeaders, buildQueryUrl } from '../src/infra/upstream/index.ts'
+import { assembleReplyText } from '../src/domain/wire/index.ts'
+import { isTaskBookkeeping, unsupportedLocalTaskResult } from '../src/domain/tools/index.ts'
+import { DOUBAO_MODELS, doubaoCatalogEntries, findReasoningLevel, levelIdOf } from '../src/domain/catalog/index.ts'
 
 /** A body for the default chat turn. */
 function body(overrides: Record<string, unknown> = {}) {

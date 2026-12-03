@@ -1,7 +1,7 @@
 {
   "name": "dsh-doubao-connect",
   "displayName": "DSH Doubao Connect",
-  "description": "把豆包（Doubao Connect）账号接入 DeepSeek Harness：实时发现线上菜单模型、对话框直接展示计费倍率与对比、按需透传上游返回的 reasoning_content（不保证提供隐藏推理）、「工作任务」模型（走会员付费额度）、Seedream 生图，以及原生 Token 用量/会话统计与实时额度看板。只需浏览器扫码登录一次；仅 Windows x64，会话用 DPAPI 密封在本机。",
+  "description": "把豆包（Doubao Connect）接入 DeepSeek Harness：主打「工作任务模式（TaskMode）」辅助编码，内置 Fail-Closed 网页指纹与三通道防风控隔离、全模型识图（含 64 MiB 网关 / 20 图并发与 32 KiB SVG 文本直读）、Seedream 生图及只读额度看板；仅 Windows x64，扫码登录一次并以 DPAPI 密封本机。",
   "version": "0.8.3",
   "license": "MIT",
   "keywords": [
@@ -49,7 +49,8 @@
     "probe": "node lib/cli-probe.js",
     "doctor": "node lib/cli-doctor.js",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run build && npm run test && npm run check:locale",
+    "check:arch": "node scripts/check-arch.mjs",
+    "check": "npm run typecheck && npm run check:arch && npm run build && npm run test && npm run check:locale",
     "check:locale": "node scripts/check-locale-literals.mjs"
   },
   "repository": {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { doubaoCatalogEntries, enabledModelsOf, type DoubaoModelInfo } from '../src/doubao-catalog.ts'
+import { doubaoCatalogEntries, enabledModelsOf, type DoubaoModelInfo } from '../src/domain/catalog/index.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 /** The static catalog's ids, plus one model the client discovered after release. */
@@ -25,12 +25,12 @@ describe('enabledModelsOf', () => {
     expect(offered).not.toContain('person-kimi-k3-261111')
   })
 
-  it('serves the whole catalog when nothing was ever configured', () => {
+  it('serves the whole catalog when nothing was ever configured (undefined)', () => {
     expect(ids(enabledModelsOf(undefined, DISCOVERED))).toEqual(ids(DISCOVERED))
   })
 
-  it('serves the whole catalog when the saved selection is empty', () => {
-    expect(ids(enabledModelsOf([], DISCOVERED))).toEqual(ids(DISCOVERED))
+  it('exposes no models when the user explicitly saved an empty selection ([])', () => {
+    expect(ids(enabledModelsOf([], DISCOVERED))).toEqual([])
   })
 })
 describe('doubaoCatalogEntries', () => {

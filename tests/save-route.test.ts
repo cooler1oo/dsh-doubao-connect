@@ -10,8 +10,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DOUBAO_AUTH_PATH, DOUBAO_SAVE_PATH, registerDoubaoAuthRoute, registerDoubaoSaveRoute } from '../src/doubao-status.ts'
-import { readStoredSettings, writeStoredSetting } from '../src/doubao-store.ts'
+import { DOUBAO_AUTH_PATH, DOUBAO_SAVE_PATH, registerDoubaoAuthRoute, registerDoubaoSaveRoute } from '../src/app/status/index.ts'
+import { readStoredSettings, SettingsStore, writeStoredSetting } from '../src/infra/settings/index.ts'
 
 interface Captured {
   status: number
@@ -206,6 +206,16 @@ describe('registerDoubaoSaveRoute', () => {
     expect(res.status).toBe(500)
     expect(res.body.errorName).toBe('TypeError')
     expect(String(res.body.error)).toContain('disk on fire')
+  })
+  it('delegates directly to an injected SettingsStore and preserves explicit empty enabledModelIds []', async () => {
+    const store = new SettingsStore(file)
+    const h = harness({ store })
+    const saved = await h.call('POST', { field: 'enabledModelIds', value: [] })
+    expect(saved.status).toBe(200)
+    expect(saved.body.value).toEqual({ enabledModelIds: [] })
+    const fetched = await h.call('GET')
+    expect(fetched.status).toBe(200)
+    expect(fetched.body.value).toEqual({ enabledModelIds: [] })
   })
 })
 

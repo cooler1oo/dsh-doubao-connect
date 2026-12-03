@@ -76,7 +76,7 @@ describe('local-install acceptance readiness', () => {
   })
 
   it('names itself with the new namespace in both doctor report and CLI hints', () => {
-    const doctor = text('src/cli-doctor.ts')
+    const doctor = text('src/app/cli/cli-doctor.ts')
     expect(doctor).toContain("plugin: 'dsh-doubao-connect'")
     expect(doctor).toContain('dsh-doubao-connect doctor')
     expect(doctor).toContain('dsh-doubao-connect-doctor --fingerprint')

@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { DoubaoStatsTracker } from '../src/doubao-stats.ts'
-import { DOUBAO_STATS_PATH, registerDoubaoStatsRoute } from '../src/doubao-status.ts'
-import { resolveChatUsage } from '../src/doubao-tokens.ts'
-import { streamChat } from '../src/doubao-upstream.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
+import { DOUBAO_STATS_PATH, registerDoubaoStatsRoute } from '../src/app/status/index.ts'
+import { resolveChatUsage } from '../src/domain/tokens/index.ts'
+import { streamChat } from '../src/infra/upstream/index.ts'
 
 const credentials: DoubaoCredentials = {
   ok: true,

@@ -1,21 +1,23 @@
 /**
- * Tests for the plugin's own settings file.
+ * Tests for `SettingsStore` (`src/infra/settings/`) and the thin facade
+ * (`src/doubao-store.ts`).
  *
- * These matter more than the average unit test: this file is the ONLY place a
- * setting can be persisted (the host settings path is closed to this plugin —
- * see `src/doubao-store.ts`), so a regression here is the silent-revert bug
- * coming back.
+ * Covers atomic persistence and Defect #5:
+ *   - First install / missing `enabledModelIds` key in `settings.json` -> `undefined` -> all models
+ *   - User explicitly saves `enabledModelIds: []` -> `[]` -> zero models
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ModelRegistry } from '../src/domain/catalog/index.ts'
+import { SettingsStore } from '../src/infra/settings/index.ts'
 import {
   readStoredSettings,
   settingsFilePath,
   withStoredSettings,
   writeStoredSetting,
-} from '../src/doubao-store.ts'
+} from '../src/infra/settings/index.ts'
 
 let dir: string
 let file: string
@@ -95,15 +97,13 @@ describe('writeStoredSetting', () => {
   })
 })
 
-describe('withStoredSettings', () => {
-  it('falls back to the Loader config when no file exists', () => {
+describe('withStoredSettings & SettingsStore', () => {
+  it('falls back to the Loader config when no file exists and Loader has non-empty enabledModelIds', () => {
     const merged = withStoredSettings({ enabledModelIds: ['0'], toolEmulation: true }, file)
     expect(merged).toEqual({ enabledModelIds: ['0'], toolEmulation: true, profileDir: '' })
   })
 
   it('lets the file win over the Loader config', () => {
-    // The file is the only place a write can land, so a disagreeing Loader
-    // config is stale by definition — trusting it would resurrect the bug.
     writeStoredSetting('toolEmulation', false, file)
     const merged = withStoredSettings({ enabledModelIds: ['0'], toolEmulation: true }, file)
     expect(merged.toolEmulation).toBe(false)
@@ -116,8 +116,6 @@ describe('withStoredSettings', () => {
   })
 
   it('lets a stored profile directory win over the Loader config', () => {
-    // A recorded pick is the one value we know reached disk, so a disagreeing
-    // Loader entry is stale by definition.
     writeStoredSetting('profileDir', 'D:/Doubao/User Data', file)
     const merged = withStoredSettings({ profileDir: 'C:/stale' }, file)
     expect(merged.profileDir).toBe('D:/Doubao/User Data')
@@ -138,12 +136,33 @@ describe('withStoredSettings', () => {
     expect(() => { writeStoredSetting('profileDir', 42, file) }).toThrow('invalid value')
   })
 
-  it('defaults to an empty model list, tools on and automatic discovery', () => {
-    expect(withStoredSettings(undefined, file)).toEqual({
-      enabledModelIds: [],
+  it('returns enabledModelIds: undefined on fresh install so all models are offered', () => {
+    const merged = withStoredSettings(undefined, file)
+    expect(merged).toEqual({
+      enabledModelIds: undefined,
       toolEmulation: true,
       profileDir: '',
     })
+    const registry = new ModelRegistry()
+    expect(registry.enabledModels(merged.enabledModelIds)).toEqual(registry.list())
+  })
+
+  it('returns enabledModelIds: undefined when settings.json lacks enabledModelIds even if Loader supplies schemastery default []', () => {
+    writeStoredSetting('toolEmulation', false, file)
+    const merged = withStoredSettings({ enabledModelIds: [], toolEmulation: true, profileDir: '' }, file)
+    expect(merged.enabledModelIds).toBeUndefined()
+    expect(merged.toolEmulation).toBe(false)
+    const registry = new ModelRegistry()
+    expect(registry.enabledModels(merged.enabledModelIds)).toEqual(registry.list())
+  })
+
+  it('preserves explicit [] saved in settings.json so zero Doubao models are offered', () => {
+    const store = new SettingsStore(file)
+    store.write('enabledModelIds', [])
+    const merged = store.mergeWith({ enabledModelIds: ['0'], toolEmulation: true, profileDir: '' })
+    expect(merged.enabledModelIds).toEqual([])
+    const registry = new ModelRegistry()
+    expect(registry.enabledModels(merged.enabledModelIds)).toEqual([])
   })
 })
 

@@ -19,9 +19,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 // ERR_UNSUPPORTED_ESM_URL_SCHEME (Received protocol 'd:'), which is how this
 // script failed the first time it was run.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const lib = (name) => pathToFileURL(join(ROOT, 'lib', name)).href
-const { loadDoubaoCredentials, uploadImage, parseDataUrl, buildChatBody, streamChat } =
-  await import(lib('index.js'))
+const srcMod = (rel) => pathToFileURL(join(ROOT, 'src', rel)).href
+const { loadDoubaoCredentials } = await import(srcMod('infra/account/index.ts'))
+const { uploadImage } = await import(srcMod('infra/upload/index.ts'))
+const { parseInlineDataUrl: parseDataUrl } = await import(srcMod('domain/wire/index.ts'))
+const { buildChatBody, streamChat } = await import(srcMod('infra/upstream/index.ts'))
+
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  console.log('Usage: node scripts/smoke-image-upload.mjs [--file <path>] [--chat]')
+  process.exit(0)
+}
 
 /** 抓包用的那张 1x1 PNG：70 字节，最小可上传样本。 */
 const DEFAULT_PNG = Buffer.from(
@@ -49,7 +56,7 @@ const mime = name.toLowerCase().endsWith('.webp') ? 'image/webp'
 
 // 自检：数据 URL 解析必须和直接读字节一致，否则测的就不是要发的那些字节。
 const roundTrip = parseDataUrl('data:' + mime + ';base64,' + bytes.toString('base64'))
-if (roundTrip === undefined || !roundTrip.bytes.equals(bytes)) {
+if (roundTrip === undefined || !Buffer.from(roundTrip.bytes).equals(bytes)) {
   console.error('自检失败：parseDataUrl 与原始字节不一致')
   process.exit(1)
 }

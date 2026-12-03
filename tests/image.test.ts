@@ -7,13 +7,8 @@
  * measurement produced.
  */
 import { describe, expect, it } from 'vitest'
-import {
-  DOUBAO_IMAGE_MODEL_ID,
-  DOUBAO_SKILLS,
-  SKILL_CARRIER_MODEL_ID,
-  inputSkillOf,
-} from '../src/doubao-catalog.ts'
-import { collectBlocks, withImagePrefix } from '../src/doubao-upstream.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_SKILLS, SKILL_CARRIER_MODEL_ID, inputSkillOf } from '../src/domain/catalog/index.ts'
+import { collectBlocks, withImagePrefix } from '../src/domain/wire/index.ts'
 
 /** A creation block exactly as the stream delivered it (URLs shortened). */
 const creationFrame = {
