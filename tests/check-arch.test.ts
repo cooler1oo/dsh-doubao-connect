@@ -24,8 +24,8 @@ afterEach(() => {
   }
 })
 
-describe('scripts/check-arch.mjs architecture gate', () => {
-  it('passes a clean four-layer architecture in strict mode', () => {
+describe('scripts/check-arch.mjs architecture gate (default full strict mode)', () => {
+  it('defaults to strict mode and passes a clean four-layer architecture', () => {
     const root = makeFixture({
       'src/shared/routes.ts': 'export const ROUTE = "/a"\n',
       'src/domain/model.ts': 'import { ROUTE } from "../shared/routes.ts"\nexport const M = ROUTE\n',
@@ -36,23 +36,25 @@ describe('scripts/check-arch.mjs architecture gate', () => {
       'src/bin.ts': 'import { exec } from "./index.ts"\nexec()\n',
     })
 
-    const report = analyzeArchitecture({ rootDir: root, strict: true })
+    const report = analyzeArchitecture({ rootDir: root })
+    expect(report.strict).toBe(true)
     expect(report.violations).toEqual([])
+    expect(report.notices).toEqual([])
     expect(report.ok).toBe(true)
   })
 
-  it('detects circular dependencies', () => {
+  it('detects circular dependencies across all src/ files by default', () => {
     const root = makeFixture({
       'src/domain/a.ts': 'import { b } from "./b.ts"\nexport const a = b\n',
       'src/domain/b.ts': 'import { a } from "./a.ts"\nexport const b = a\n',
     })
 
-    const report = analyzeArchitecture({ rootDir: root, strict: false })
+    const report = analyzeArchitecture({ rootDir: root })
     expect(report.ok).toBe(false)
-    expect(report.violations.some(v => v.rule === 'no-cycles')).toBe(true)
+    expect(report.violations.some((v) => v.rule === 'no-cycles')).toBe(true)
   })
 
-  it('enforces strict unidirectional layers and client -> shared only', () => {
+  it('enforces strict unidirectional layers and client -> shared only by default', () => {
     const root = makeFixture({
       'src/shared/a.ts': 'import { d } from "../domain/d.ts"\nexport const a = d\n',
       'src/domain/d.ts': 'import { i } from "../infra/i.ts"\nexport const d = i\n',
@@ -61,48 +63,46 @@ describe('scripts/check-arch.mjs architecture gate', () => {
       'src/client/c.ts': 'import { i } from "../infra/i.ts"\nexport const c = i\n',
     })
 
-    const report = analyzeArchitecture({ rootDir: root, strict: false })
-    const layerViolations = report.violations.filter(v => v.rule === 'layer-direction')
+    const report = analyzeArchitecture({ rootDir: root })
+    const layerViolations = report.violations.filter((v) => v.rule === 'layer-direction')
     expect(layerViolations.length).toBeGreaterThanOrEqual(4)
   })
 
-  it('forbids Node builtin imports in shared, domain, and client', () => {
+  it('forbids Node builtin imports in shared, domain, and client by default', () => {
     const root = makeFixture({
       'src/shared/a.ts': 'import fs from "node:fs"\nexport const x = fs\n',
       'src/domain/b.ts': 'import path from "path"\nexport const y = path\n',
       'src/client/c.ts': 'import os from "node:os"\nexport const z = os\n',
     })
 
-    const report = analyzeArchitecture({ rootDir: root, strict: false })
-    const nodeViolations = report.violations.filter(v => v.rule === 'no-node-builtins')
+    const report = analyzeArchitecture({ rootDir: root })
+    const nodeViolations = report.violations.filter((v) => v.rule === 'no-node-builtins')
     expect(nodeViolations).toHaveLength(3)
   })
 
-  it('enforces 450-line cap on four-layer files in default mode and all files in strict mode', () => {
+  it('enforces src/ root whitelist and 450-line cap across every src/ file by default', () => {
     const longBody = `${'export const line = 1\n'.repeat(451)}`
     const root = makeFixture({
       'src/shared/big.ts': longBody,
+      'src/client/big.tsx': longBody,
       'src/legacy-big.ts': longBody,
     })
 
-    const defaultReport = analyzeArchitecture({ rootDir: root, strict: false })
-    expect(defaultReport.ok).toBe(false)
-    expect(defaultReport.violations.some(v => v.rule === 'max-lines' && v.file === 'src/shared/big.ts')).toBe(true)
-    expect(defaultReport.violations.some(v => v.file === 'src/legacy-big.ts')).toBe(false)
-    expect(defaultReport.notices.some(n => n.rule === 'root-whitelist' && n.file === 'src/legacy-big.ts')).toBe(true)
-    expect(defaultReport.notices.some(n => n.rule === 'max-lines' && n.file === 'src/legacy-big.ts')).toBe(true)
-
-    const strictReport = analyzeArchitecture({ rootDir: root, strict: true })
-    expect(strictReport.ok).toBe(false)
-    expect(strictReport.violations.some(v => v.rule === 'root-whitelist' && v.file === 'src/legacy-big.ts')).toBe(true)
-    expect(strictReport.violations.some(v => v.rule === 'max-lines' && v.file === 'src/legacy-big.ts')).toBe(true)
+    const report = analyzeArchitecture({ rootDir: root })
+    expect(report.strict).toBe(true)
+    expect(report.ok).toBe(false)
+    expect(report.notices).toEqual([])
+    expect(report.violations.some((v) => v.rule === 'max-lines' && v.file === 'src/shared/big.ts')).toBe(true)
+    expect(report.violations.some((v) => v.rule === 'max-lines' && v.file === 'src/client/big.tsx')).toBe(true)
+    expect(report.violations.some((v) => v.rule === 'root-whitelist' && v.file === 'src/legacy-big.ts')).toBe(true)
+    expect(report.violations.some((v) => v.rule === 'max-lines' && v.file === 'src/legacy-big.ts')).toBe(true)
   })
 
-  it('passes the current repository in default mode via CLI', () => {
+  it('passes the current repository in default strict mode via CLI', () => {
     const output = execFileSync(process.execPath, ['scripts/check-arch.mjs'], {
       cwd: process.cwd(),
       encoding: 'utf8',
     })
-    expect(output).toContain('[check-arch] OK')
+    expect(output).toContain('[check-arch] OK (strict mode')
   })
 })
