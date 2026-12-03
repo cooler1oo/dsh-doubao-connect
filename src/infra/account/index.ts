@@ -140,6 +140,7 @@ export {
   DEFAULT_TURN_INTERVAL_MS,
   DEFAULT_TURN_JITTER_MS,
   TurnSlotReentrancyError,
+  abortableSleep,
   type AccountSessionOptions,
   type TurnLease,
 } from './account-session.ts'

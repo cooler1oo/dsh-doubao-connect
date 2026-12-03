@@ -20,6 +20,7 @@ import {
 import {
   AccountSession,
   RiskCircuitBlockedError,
+  abortableSleep,
   type DoubaoCredentials,
   type TosObjectMetadata,
 } from '../account/index.ts'
@@ -51,27 +52,6 @@ export interface UploadImageOptions {
   metadataJitterMs?: number | readonly [number, number]
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   random?: () => number
-}
-
-function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      const err = new Error('The operation was aborted')
-      err.name = 'AbortError'
-      reject(err)
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    if (signal?.aborted === true) {
-      onAbort()
-      return
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
 }
 
 function resolveJitterDelay(
@@ -162,7 +142,7 @@ export async function uploadImages(
   const turnAbort = new AbortController()
   const baseSignal = session.createTurnAbortSignal(options.signal)
   const combinedSignal = AbortSignal.any([turnAbort.signal, baseSignal])
-  const sleepFn = options.sleep ?? defaultAbortableSleep
+  const sleepFn = options.sleep ?? abortableSleep
   const randomFn = options.random ?? Math.random
   let metadataCalls = 0
 

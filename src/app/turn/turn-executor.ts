@@ -319,6 +319,7 @@ export class TurnExecutor {
           delete freshOptions.conversationId
           delete freshOptions.continueConversation
           if (rebuilt.attachments.length === 0) delete freshOptions.attachments
+          await lease.waitRetryDelay()
           try {
             return await this.transport.sendTurn(lease, session, rebuilt.prompt, freshOptions)
           } catch (retryError) {

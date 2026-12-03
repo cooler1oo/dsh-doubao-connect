@@ -33,7 +33,6 @@ import {
   TOOL_LOCAL_UPLOAD_ENDPOINT,
 } from '../../domain/wire/index.ts'
 import {
-  buildApiHeaders,
   type AccountSession,
   type DoubaoCredentials,
 } from '../account/index.ts'
@@ -138,19 +137,13 @@ export async function runToolLocalResponder(
 
   const postToolJson = async (endpoint: string, payload: unknown): Promise<PostOutcome> => {
     const url = session.buildApiQueryUrl(endpoint, msToken)
-    const headers = options.credentials !== undefined
-      ? buildApiHeaders({
-          fingerprint: session.getFingerprint(),
-          cookieHeader: session.applyRenewals(creds.header),
-          extra: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/plain, */*',
-          },
-        })
-      : session.buildApiHeaders({
-          'content-type': 'application/json',
-          accept: 'application/json, text/plain, */*',
-        })
+    const headers = session.buildApiHeaders(
+      {
+        'content-type': 'application/json',
+        accept: 'application/json, text/plain, */*',
+      },
+      options.credentials,
+    )
     delete headers['last-event-id']
     const res = await fetch(url, {
       method: 'POST',

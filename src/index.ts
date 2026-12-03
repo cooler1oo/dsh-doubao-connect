@@ -24,7 +24,11 @@ import {
   inputModalitiesOf,
 } from './domain/catalog/index.ts'
 import { DoubaoStatsTracker, type DoubaoStatsView } from './domain/stats/index.ts'
-import { setProfileOverride } from './infra/account/index.ts'
+import {
+  AccountSession,
+  SingleAccountSessionProvider,
+  setProfileOverride,
+} from './infra/account/index.ts'
 import { liveModels, refreshDiscovery } from './infra/discovery/index.ts'
 import { readStoredSettings, withStoredSettings, writeStoredSetting } from './infra/settings/index.ts'
 import { createDoubaoAdapter, DOUBAO_STREAM_IDLE_TIMEOUT_MS } from './app/adapter/index.ts'
@@ -149,9 +153,11 @@ export function apply(
 
   let notifyAdapters = (): void => {}
   const stats = new DoubaoStatsTracker()
+  const sessionProvider = new SingleAccountSessionProvider(new AccountSession())
 
   try {
     shim = createDoubaoShim({
+      sessionProvider,
       toolEmulation: () => toolEmulationOf(current),
       stats,
     })
@@ -285,7 +291,7 @@ export function apply(
 
     ctx.inject(['webServer'], (webCtx) => {
       try {
-        const disposeQuota = registerDoubaoQuotaRoute(webCtx)
+        const disposeQuota = registerDoubaoQuotaRoute(webCtx, { sessionProvider })
         const disposeCatalog = registerDoubaoCatalogRoute(webCtx, {
           modelsProvider: liveModels,
           refreshModels: async () => { await refreshDiscovery({ force: true }) },
@@ -311,6 +317,7 @@ export function apply(
           },
         )
         const disposeAuth = registerDoubaoAuthRoute(webCtx, {
+          sessionProvider,
           onSignedIn: () => {
             void refreshDiscovery({ force: true }).then(() => {
               notifyAdapters()

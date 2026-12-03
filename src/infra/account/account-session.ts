@@ -56,6 +56,7 @@ export interface TurnLease {
   readonly epoch: number
   readonly signal: AbortSignal
   readonly isActive: () => boolean
+  waitRetryDelay(signal?: AbortSignal): Promise<void>
 }
 
 export interface AccountSessionOptions {
@@ -81,7 +82,7 @@ function readEnvNonNegative(name: string, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
-function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const onAbort = (): void => {
@@ -134,7 +135,7 @@ export class AccountSession {
     this.fingerprintPath = options.fingerprintPath
     this.now = options.now ?? Date.now
     this.random = options.random ?? Math.random
-    this.sleepFn = options.sleep ?? defaultAbortableSleep
+    this.sleepFn = options.sleep ?? abortableSleep
     this.customMinIntervalMs = options.minIntervalMs
     this.customJitterMaxMs = options.jitterMaxMs
     this.customLoadCredentials = options.loadCredentials
@@ -227,8 +228,11 @@ export class AccountSession {
 
   /* Three outbound header builders (Fail-Closed on WebFingerprint) */
 
-  buildApiHeaders(extra?: Record<string, string>): Record<string, string> {
-    const creds = this.getCredentials()
+  buildApiHeaders(
+    extra?: Record<string, string>,
+    credentialsOverride?: DoubaoCredentials,
+  ): Record<string, string> {
+    const creds = credentialsOverride ?? this.getCredentials()
     return buildApiHeaders({
       fingerprint: this.getFingerprint(),
       cookieHeader: this.applyRenewals(creds.header),
@@ -291,6 +295,24 @@ export class AccountSession {
         epoch: this._epoch,
         signal: combinedSignal,
         isActive: () => active,
+        waitRetryDelay: async (retrySignal?: AbortSignal): Promise<void> => {
+          if (!active) {
+            throw new Error(`TurnLease for AccountSession(${this.accountId}) is no longer active`)
+          }
+          const effectiveSignal = retrySignal === undefined
+            ? combinedSignal
+            : AbortSignal.any([combinedSignal, retrySignal])
+          if (effectiveSignal.aborted) {
+            const abortErr = new Error('The operation was aborted')
+            abortErr.name = 'AbortError'
+            throw abortErr
+          }
+          this.assertNotInRiskCircuit()
+          const retryWaitMs = this.resolveTurnDelayMs()
+          if (retryWaitMs > 0) await this.sleepFn(retryWaitMs, effectiveSignal)
+          this.assertNotInRiskCircuit()
+          this._lastTurnAttemptAt = this.now()
+        },
       }
       const nextHeld = new Set(held ?? [])
       nextHeld.add(this)
