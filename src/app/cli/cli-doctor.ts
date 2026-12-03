@@ -23,18 +23,17 @@ import {
   captureBrowserFingerprint,
   describeProfileLocation,
   listDoubaoProfiles,
-  loadDoubaoCredentials,
   openOfficialChat,
-  readBrowserFingerprint,
   writeBrowserFingerprint,
   type OpenOfficialChatResult,
 } from '../../infra/account/index.ts'
 import { discoverAllCachedModels, liveModels } from '../../infra/discovery/index.ts'
 import { fetchQuota, findWindow, formatDuration, millisUntilReset } from '../../infra/quota/index.ts'
-import { clearRiskCircuit, probeAccount } from '../../infra/upstream/index.ts'
+import { probeAccount } from '../../infra/upstream/index.ts'
 import { createDoubaoAdapter } from '../adapter/index.ts'
 import { createDoubaoShim } from '../shim/index.ts'
 import { DOUBAO_QUOTA_PATH, doubaoQuotaView } from '../status/index.ts'
+import { isCliMainEntry } from './cli-entry.ts'
 
 export type CheckStatus = 'ok' | 'fail' | 'skip'
 
@@ -50,6 +49,8 @@ export interface DoctorReport {
   plugin: string
   checks: DoctorCheck[]
 }
+
+export { isCliMainEntry }
 
 function missingPeer(name: string): boolean {
   try {
@@ -73,7 +74,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
 
   // ---- 1. credentials -------------------------------------------------
   const profiles = listDoubaoProfiles()
-  const credentials = loadDoubaoCredentials()
+  const credentials = session.getCredentials()
   if (!credentials.ok) {
     checks.push({ name: 'credentials', status: 'fail', detail: credentials.reason ?? 'unavailable' })
   } else {
@@ -96,7 +97,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   if (!credentials.ok) {
     checks.push({ name: 'identity', status: 'skip', detail: 'no credentials' })
   } else {
-    const fingerprint = readBrowserFingerprint()
+    const fingerprint = session.getFingerprint()
     if (fingerprint === undefined) {
       checks.push({
         name: 'identity',
@@ -123,7 +124,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   if (!credentials.ok) {
     checks.push({ name: 'account', status: 'skip', detail: 'no credentials' })
   } else {
-    const account = await probeAccount(credentials, session)
+    const account = await probeAccount(credentials, session, { force })
     checks.push({
       name: 'account',
       status: account.ok ? 'ok' : 'fail',
@@ -316,7 +317,7 @@ export async function runDoctorCli(argv: string[] = process.argv.slice(2), deps:
   }
 
   if (argv.includes('--resume')) {
-    const clear = deps.clearRiskCircuit ?? clearRiskCircuit
+    const clear = deps.clearRiskCircuit ?? (() => { const s = new AccountSession(); s.clearRiskCircuit(s.getEpoch()) })
     clear()
     writeStdout('已解除插件本地的风控冷却；下一次请求会真正发往豆包。\n')
     return
@@ -330,7 +331,7 @@ export async function runDoctorCli(argv: string[] = process.argv.slice(2), deps:
   process.exitCode = report.ok ? 0 : 1
 }
 
-if (process.argv[1] && /cli-doctor\.(js|ts|mjs)$/.test(process.argv[1])) {
+if (isCliMainEntry(import.meta.url, process.argv[1])) {
   process.stdout.setDefaultEncoding('utf8')
   runDoctorCli().catch((error: unknown) => {
     process.stderr.write(`doctor crashed: ${(error as Error).message}\n`)

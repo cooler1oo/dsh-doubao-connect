@@ -9,9 +9,10 @@
  */
 import { DOUBAO_MODELS, findDoubaoModel, findReasoningLevel } from '../../domain/catalog/index.ts'
 import { DoubaoUpstreamError } from '../../domain/wire/index.ts'
-import { loadDoubaoCredentials } from '../../infra/account/index.ts'
+import { AccountSession, RiskCircuitBlockedError } from '../../infra/account/index.ts'
 import { fetchQuota, findWindow, formatDuration, millisUntilReset } from '../../infra/quota/index.ts'
-import { probeAccount, streamChat } from '../../infra/upstream/index.ts'
+import { UpstreamTransport, probeAccount } from '../../infra/upstream/index.ts'
+import { isCliMainEntry } from './cli-entry.ts'
 
 interface Options {
   prompt: string
@@ -61,7 +62,9 @@ async function main(): Promise<number> {
     ? (v: unknown) => process.stdout.write(JSON.stringify(v, null, 2) + '\n')
     : (v: unknown) => process.stdout.write(fmt(v) + '\n')
 
-  const credentials = loadDoubaoCredentials()
+  const session = new AccountSession()
+  const transport = new UpstreamTransport()
+  const credentials = session.getCredentials()
   if (!credentials.ok) {
     out(options.json
       ? { ok: false, stage: 'credentials', error: credentials.reason }
@@ -72,14 +75,14 @@ async function main(): Promise<number> {
     ? { event: 'credentials', ok: true, cookieCount: credentials.pairs.size, source: 'browser' }
     : `credentials: ${credentials.pairs.size} cookies in the sealed browser session`)
 
-  const account = await probeAccount(credentials)
+  const account = await probeAccount(credentials, session, { force: true })
   out(options.json ? { event: 'account', ...account } : `account: ${account.ok ? 'signed in' : account.detail}`)
   if (!account.ok) {
     out(options.json ? { ok: false, stage: 'account', error: account.detail } : `FAIL account: ${account.detail}`)
     return 3
   }
 
-  const quota = await fetchQuota({ force: true })
+  const quota = await fetchQuota({ session, force: true })
   const describeWindow = (window: ReturnType<typeof findWindow>): string => {
     if (window === undefined) return 'not offered by this plan'
     if (window.startsOnUse === true && window.resetUnknown === true) {
@@ -163,19 +166,20 @@ async function main(): Promise<number> {
     : `requesting: model=${requestedModel.id} (${requestedModel.name})  thinking=${requestedLevel.name}${requestedLevel.verified ? '' : ' [unverified]'}`)
 
   try {
-    const result = await streamChat(options.prompt, {
-      ...options.modelKey === undefined ? {} : { modelKey: options.modelKey },
-      ...options.reasoningLevel === undefined
-        ? {}
-        : { reasoningLevel: options.reasoningLevel as 'low' | 'mid' | 'high' },
-      signal: controller.signal,
-      credentials,
-      callbacks: {
-        onEvent: (event) => {
-          if (!options.json) process.stderr.write(`  event ${event}\n`)
+    const result = await session.withTurnSlot(controller.signal, (lease) =>
+      transport.sendTurn(lease, session, options.prompt, {
+        ...options.modelKey === undefined ? {} : { modelKey: options.modelKey },
+        ...options.reasoningLevel === undefined
+          ? {}
+          : { reasoningLevel: options.reasoningLevel as 'low' | 'mid' | 'high' },
+        credentials,
+        callbacks: {
+          onEvent: (event) => {
+            if (!options.json) process.stderr.write(`  event ${event}\n`)
+          },
         },
-      },
-    })
+      }),
+    )
 
     out(options.json
       ? {
@@ -200,6 +204,12 @@ async function main(): Promise<number> {
         ].join('\n'))
     return 0
   } catch (error) {
+    if (error instanceof RiskCircuitBlockedError) {
+      out(options.json
+        ? { ok: false, stage: 'completion', code: error.code, rateLimited: true, error: error.message }
+        : `FAIL completion [${error.code}]: ${error.message}`)
+      return 5
+    }
     if (error instanceof DoubaoUpstreamError) {
       out(options.json
         ? { ok: false, stage: 'completion', code: error.code ?? null, rateLimited: error.rateLimited, error: error.message }
@@ -217,9 +227,8 @@ async function main(): Promise<number> {
 
 export { main }
 
-process.stdout.setDefaultEncoding('utf8')
-
-if (process.argv[1] && /cli-probe\.(js|ts|mjs)$/.test(process.argv[1])) {
+if (isCliMainEntry(import.meta.url, process.argv[1])) {
+  process.stdout.setDefaultEncoding('utf8')
   main().then(
     (code) => { process.exitCode = code },
     (error: unknown) => {
