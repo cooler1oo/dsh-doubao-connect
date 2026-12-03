@@ -84,7 +84,5 @@ export const enabledIdsOf = enabledModelIdsOf
  * the `undefined` that `enabledModelsOf` reads as "serve the whole catalog".
  */
 export function effectiveIds(config: unknown): string[] | undefined {
-  const ids = enabledIdsOf(config)
-  if (ids === undefined || ids.length === 0) return undefined
-  return ids
+  return enabledIdsOf(config)
 }
