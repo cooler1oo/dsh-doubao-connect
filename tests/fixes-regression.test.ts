@@ -7,8 +7,9 @@ import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SK
 import { buildImagePrompt } from '../src/domain/wire/index.ts'
 import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
-import { evaluateQuotaExhausted, invalidateQuotaCache } from '../src/infra/quota/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
+import { evaluateQuotaExhausted } from '../src/infra/quota/index.ts'
 import { invalidateDiscovery, liveModels, parseBriefListResponse, readPreferencesEntries, refreshDiscovery } from '../src/infra/discovery/index.ts'
 import { setProfileOverride } from '../src/infra/account/index.ts'
 import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
@@ -54,7 +55,6 @@ let shims: Array<{ close: () => Promise<void> }> = []
 
 beforeEach(() => {
   invalidateDiscovery()
-  invalidateQuotaCache()
 })
 
 afterEach(async () => {

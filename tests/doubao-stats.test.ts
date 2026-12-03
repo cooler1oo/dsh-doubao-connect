@@ -4,7 +4,8 @@ import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/acco
 import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
 import { DOUBAO_STATS_PATH, registerDoubaoStatsRoute } from '../src/app/status/index.ts'
 import { resolveChatUsage } from '../src/domain/tokens/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
 
 const credentials: DoubaoCredentials = {
   ok: true,

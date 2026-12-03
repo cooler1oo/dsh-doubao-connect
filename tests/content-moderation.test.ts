@@ -9,7 +9,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { classifyDoubaoFailure, describeDoubaoFailure, isContentModerationNotice, isRetryableFailure } from '../src/domain/wire/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
 import { errorCodeFor } from '../src/domain/wire/index.ts'
 
 const NOTICE = '该内容涉嫌违反豆包使用规范，若有误判，请长按本条消息后点击“反馈与举报”进行反馈。'
