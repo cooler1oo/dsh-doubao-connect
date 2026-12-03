@@ -1,7 +1,7 @@
 /**
  * Unified turn orchestrator for both streaming (`stream: true`) and
  * non-streaming (`stream: false`) Doubao chat completions
- * (ADR-0001, ADR-0004, Spec §2.2 & §4.1).
+ * (ADR-0001, ADR-0004, ADR-0005, Spec §2.2, §3 & §4.1).
  *
  * @module dsh-doubao-connect/app/turn/turn-executor
  */
@@ -30,9 +30,11 @@ import {
 import {
   CODE_RATE_LIMITED,
   DoubaoUpstreamError,
+  IMAGE_ONLY_PLACEHOLDER_TEXT,
   buildImagePrompt,
   buildPrompt,
   classifyDoubaoFailure,
+  extractVisionFromMessages,
   fitPromptToByteBudget,
   flattenContent,
   isImageModel,
@@ -49,8 +51,9 @@ import {
   type DoubaoCredentials,
 } from '../../infra/account/index.ts'
 import { fetchQuota, type DoubaoQuota, type FetchQuotaOptions } from '../../infra/quota/index.ts'
+import { uploadImages } from '../../infra/upload/index.ts'
 import { UpstreamTransport, type SendTurnOptions } from '../../infra/upstream/index.ts'
-import { collectImages, imageMarkdownLocal } from './image-local.ts'
+import { imageMarkdownLocal } from './image-local.ts'
 import {
   describeRequestedModel,
   requestOptions,
@@ -59,6 +62,7 @@ import {
   type TurnExecuteResult,
   type TurnExecutorDeps,
   type UploadImageFn,
+  type UploadImagesFn,
 } from './turn-types.ts'
 
 function toLocalCooldownError(error: RiskCircuitBlockedError): DoubaoUpstreamError {
@@ -78,6 +82,7 @@ export class TurnExecutor {
   private readonly getLiveModelsFn: () => readonly DoubaoModelInfo[]
   private readonly fetchQuotaFn: (options?: FetchQuotaOptions) => Promise<DoubaoQuota>
   private readonly uploadImageFn: UploadImageFn | undefined
+  private readonly uploadImagesFn: UploadImagesFn | undefined
   private readonly imageMarkdownLocalFn: (images: readonly DoubaoImage[]) => Promise<string>
 
   constructor(deps: TurnExecutorDeps) {
@@ -90,6 +95,7 @@ export class TurnExecutor {
     this.getLiveModelsFn = deps.getLiveModels ?? (() => DOUBAO_MODELS)
     this.fetchQuotaFn = deps.fetchQuota ?? fetchQuota
     this.uploadImageFn = deps.uploadImage
+    this.uploadImagesFn = deps.uploadImages
     this.imageMarkdownLocalFn = deps.imageMarkdownLocal ?? imageMarkdownLocal
   }
 
@@ -99,33 +105,66 @@ export class TurnExecutor {
     imageModel: boolean,
     emulate: boolean,
     emulatedContractText: string,
+    session: AccountSession,
     credentials: DoubaoCredentials,
     signal: AbortSignal | undefined,
   ): Promise<{ prompt: string; attachments: DoubaoAttachment[]; outgoingCount: number }> {
+    // STEP A (Spec §3): Extract & validate InlineImage + SvgInlineText BEFORE text budget trimming.
+    const vision = extractVisionFromMessages(outgoing)
+
+    // STEP B: Fit text-only messages to byte budget; never silently drop image-bearing messages.
     const fitted = imageModel
-      ? { messages: [...outgoing], dropped: 0, truncated: false }
-      : fitPromptToByteBudget(outgoing, emulatedContractText)
+      ? { messages: [...vision.messages], dropped: 0, truncated: false }
+      : fitPromptToByteBudget(vision.messages, emulatedContractText, {
+          imageMessageIndices: vision.imageMessageIndices,
+        })
     if (fitted.dropped > 0 || fitted.truncated) {
       process.stderr.write(
         `[fit] dropped=${fitted.dropped} truncated=${fitted.truncated} `
           + `kept=${fitted.messages.length} contract=${Buffer.byteLength(emulatedContractText, 'utf8')}B\n`,
       )
     }
-    const promptBody = imageModel
+
+    // STEP C: Build prompt text; inject minimal placeholder for image-only turns.
+    let promptBody = imageModel
       ? buildImagePrompt(allMessages, fitted.messages)
       : buildPrompt(fitted.messages)
+    if (!promptBody && vision.images.length > 0) {
+      promptBody = IMAGE_ONLY_PLACEHOLDER_TEXT
+    }
     if (!promptBody) {
       throw new DoubaoUpstreamError('no usable message content', undefined, false, { kind: 'upstream', local: true })
     }
     const prompt = emulate ? `${promptBody}${emulatedContractText}` : promptBody
-    const images = fitted.messages.flatMap((message) => collectImages(message.content))
-    const attachments: DoubaoAttachment[] = []
-    if (images.length > 0) {
-      if (this.uploadImageFn === undefined) {
-        throw new DoubaoUpstreamError('图片上传器未配置，无法上传消息中的图片。')
-      }
-      for (const image of images) {
-        attachments.push(await this.uploadImageFn(image, { credentials, ...(signal ? { signal } : {}) }))
+
+    // STEP D: Upload extracted InlineImages via AccountSession-backed batch uploader.
+    let attachments: DoubaoAttachment[] = []
+    if (vision.images.length > 0) {
+      if (this.uploadImagesFn !== undefined) {
+        attachments = await this.uploadImagesFn(vision.images, {
+          session,
+          credentials,
+          ...(signal === undefined ? {} : { signal }),
+        })
+      } else if (this.uploadImageFn !== undefined) {
+        for (const image of vision.images) {
+          attachments.push(
+            await this.uploadImageFn(
+              {
+                bytes: Buffer.from(image.bytes),
+                mime: image.mime,
+                ...(image.name === undefined ? {} : { name: image.name }),
+              },
+              { credentials, session, ...(signal === undefined ? {} : { signal }) },
+            ),
+          )
+        }
+      } else {
+        attachments = await uploadImages(vision.images, {
+          session,
+          credentials,
+          ...(signal === undefined ? {} : { signal }),
+        })
       }
     }
     return { prompt, attachments, outgoingCount: outgoing.length }
@@ -197,6 +236,7 @@ export class TurnExecutor {
       imageModel,
       emulate,
       emulatedContractText,
+      session,
       credentials,
       input.signal,
     )
@@ -268,6 +308,7 @@ export class TurnExecutor {
             imageModel,
             emulate,
             emulatedContractText,
+            session,
             credentials,
             lease.signal,
           )

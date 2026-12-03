@@ -18,16 +18,17 @@ import {
 } from './app/turn/index.ts'
 import {
   DOUBAO_STREAM_IDLE_TIMEOUT_MS,
+  MAX_BODY_BYTES,
   createLoopbackShim,
   createRequestLifecycle,
   type DoubaoShim,
   type DoubaoShimOptions,
 } from './app/shim/index.ts'
 import { liveModels } from './doubao-discovery.ts'
-import { uploadImage } from './doubao-upload.ts'
 
 export {
   DOUBAO_STREAM_IDLE_TIMEOUT_MS,
+  MAX_BODY_BYTES,
   buildImagePrompt,
   buildPrompt,
   createRequestLifecycle,
@@ -50,7 +51,6 @@ export function requestOptions(parsed: {
 export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
   return createLoopbackShim({
     getLiveModels: liveModels,
-    uploadImage,
     ...options,
   })
 }

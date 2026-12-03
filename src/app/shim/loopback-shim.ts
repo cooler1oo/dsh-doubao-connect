@@ -151,7 +151,13 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
   const sessions = options.sessions ?? new ConversationStore()
   const statsTracker = options.stats ?? new DoubaoStatsTracker()
   const sessionProvider = options.sessionProvider
-    ?? new SingleAccountSessionProvider(new AccountSession())
+    ?? new SingleAccountSessionProvider(
+      new AccountSession(
+        options.resolveCredentials === undefined
+          ? {}
+          : { loadCredentials: options.resolveCredentials },
+      ),
+    )
   const transport = options.transport ?? new UpstreamTransport()
   const executor = options.turnExecutor ?? new TurnExecutor({
     sessionProvider,

@@ -185,18 +185,18 @@ const INERT_AUTH: { credentials: CredentialStore; authContext: AuthContext } = {
 /** No per-token pricing is knowable for a subscription quota; report zero. */
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const
 
-/** Image-request budgets: this route is text-only, so the caps are inert.
- * 0.2.2's resolved profile additionally requires the two count-style fields;
- * values are deliberately far above the host's 50 so they never constrain a
- * text-only route. */
-const REQUEST_IMAGE_BUDGETS = {
-  maxRequestImages: 1_000_000,
-  imageOffloadCountQuantum: 1_000_000,
-  maxRequestImageBytes: 20_971_520,
-  requestImagePixelBudget: 4_194_304,
-  requestImageMaxBytes: 1_048_576,
-  maxImageBytes: 1_048_576,
-  requestImageBudgetCount: 14,
+/**
+ * Image-request budgets aligned across all 7 host fields (Spec §3, ADR-0005)
+ * and paired with LoopbackShim's 64 MiB MAX_BODY_BYTES ceiling.
+ */
+export const REQUEST_IMAGE_BUDGETS = {
+  maxRequestImages: 20,
+  requestImageBudgetCount: 20,
+  imageOffloadCountQuantum: 20,
+  requestImageMaxBytes: 10 * 1024 * 1024,
+  maxImageBytes: 10 * 1024 * 1024,
+  maxRequestImageBytes: 42 * 1024 * 1024,
+  requestImagePixelBudget: 16_777_216,
 } as const
 
 /**

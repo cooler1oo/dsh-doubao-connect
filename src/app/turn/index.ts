@@ -20,6 +20,7 @@ export {
   type TurnExecutorDeps,
   type TurnStreamCallbacks,
   type UploadImageFn,
+  type UploadImagesFn,
 } from './turn-types.ts'
 
 export { TurnExecutor } from './turn-executor.ts'

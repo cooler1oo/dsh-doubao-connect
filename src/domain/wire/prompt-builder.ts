@@ -7,8 +7,9 @@
 import { DOUBAO_IMAGE_MODEL_ID } from '../catalog/index.ts'
 import { toolResultAsText } from '../tools/index.ts'
 import type { TokenizableToolCall } from '../tokens/index.ts'
-import { utf8ByteLength } from './errors.ts'
+import { DoubaoUpstreamError, utf8ByteLength } from './errors.ts'
 import type { DoubaoImage } from './types.ts'
+import { contentHasImageUrl } from './vision-input.ts'
 
 const DOUBAO_BODY_SAFETY_BYTES = 8_192
 const DOUBAO_PROMPT_BUDGET_BYTES = 220_000
@@ -59,7 +60,7 @@ export function isImageModel(model: string | undefined): boolean {
   return tail.trim().toLowerCase() === DOUBAO_IMAGE_MODEL_ID
 }
 
-/** Flatten pi-ai's content shapes (`string | block[]`) into plain text. */
+/** Flatten pi-ai's content shapes (`string | block[]`) into plain text (never serializes `image_url`). */
 export function flattenContent(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -68,6 +69,7 @@ export function flattenContent(content: unknown): string {
     if (typeof block === 'string') { parts.push(block); continue }
     if (block && typeof block === 'object') {
       const record = block as { type?: string; text?: unknown; content?: unknown }
+      if (record.type === 'image_url') continue
       if (typeof record.text === 'string') parts.push(record.text)
       else if (typeof record.content === 'string') parts.push(record.content)
     }
@@ -151,10 +153,24 @@ export function buildPrompt(
   return turns.join('\n\n')
 }
 
-/** Fit the outgoing transcript under Doubao's UTF-8 byte ceiling, dropping oldest turns first. */
+export interface FitPromptOptions {
+  /** Indices of messages known to carry extracted `InlineImage` attachments. */
+  imageMessageIndices?: ReadonlySet<number>
+}
+
+/**
+ * Fit the outgoing transcript under Doubao's UTF-8 byte ceiling, dropping oldest
+ * text-only turns first.
+ *
+ * Per Spec §3 / ADR-0005:
+ *   - Never `JSON.stringify` `image_url` blocks.
+ *   - Never silently drop any history message that contains an image: if trimming
+ *     would discard an image-bearing message, throw an actionable `context_overflow`.
+ */
 export function fitPromptToByteBudget<T extends { role?: string; content?: unknown }>(
   messages: readonly T[],
   contractText: string,
+  options: FitPromptOptions = {},
 ): { messages: T[]; dropped: number; truncated: boolean } {
   const budget = DOUBAO_PROMPT_BUDGET_BYTES - DOUBAO_BODY_SAFETY_BYTES - utf8ByteLength(contractText)
   const bytes = (list: readonly T[]): number => utf8ByteLength(buildPrompt(list as never))
@@ -163,8 +179,25 @@ export function fitPromptToByteBudget<T extends { role?: string; content?: unkno
 
   let keep = 1
   while (keep < messages.length && bytes(messages.slice(messages.length - keep - 1)) <= budget) keep += 1
-  const kept = messages.slice(messages.length - keep)
   const dropped = messages.length - keep
+
+  if (dropped > 0) {
+    for (let i = 0; i < dropped; i += 1) {
+      const msg = messages[i]
+      const hasImage = options.imageMessageIndices?.has(i) === true
+        || (msg !== undefined && contentHasImageUrl(msg.content))
+      if (hasImage) {
+        throw new DoubaoUpstreamError(
+          'context window exceeded: 对话文本超过豆包 256 KiB 字节预算，且历史消息中包含图片，无法静默丢弃含图消息。请缩短上下文文本或开启新会话后重试。',
+          undefined,
+          false,
+          { kind: 'context_overflow', local: true },
+        )
+      }
+    }
+  }
+
+  const kept = messages.slice(messages.length - keep)
   if (bytes(kept) <= budget) return { messages: kept, dropped, truncated: false }
 
   const last = kept[kept.length - 1]!
