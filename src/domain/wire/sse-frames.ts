@@ -153,6 +153,9 @@ export class StreamAssembler {
   private ended = false
   private intentionAgent: string | undefined
   private taskAgentError: string | undefined
+  private emittedText = ''
+  private emittedThinking = ''
+  private pendingNotifyText = ''
 
   constructor(callbacks?: StreamCallbacks) {
     this.callbacks = callbacks
@@ -222,19 +225,14 @@ export class StreamAssembler {
       if (name === 'STREAM_MSG_NOTIFY') {
         const acc = { answer: [] as string[], thinking: [] as string[], images: this.images }
         collectBlocks(record.content?.content_block, acc, this.blockState)
-        const joinedAcc = acc.thinking.join('')
-        const prior = this.reasoningParts.join('')
-        if (!(joinedAcc !== '' && prior !== '' && joinedAcc === prior)) {
-          for (const piece of acc.thinking) {
-            if (!piece) continue
-            this.reasoningParts.push(piece)
-            this.callbacks?.onThinking?.(piece)
-          }
+        for (const piece of acc.thinking) {
+          this.emitThinking(piece, true)
         }
         for (const piece of acc.answer) {
           if (!piece) continue
           this.notifyTexts.push(piece)
-          this.callbacks?.onText?.(piece)
+          this.pendingNotifyText += piece
+          this.emitText(piece, true)
         }
       }
       return
@@ -246,20 +244,71 @@ export class StreamAssembler {
       const acc = { answer: [] as string[], thinking: [] as string[], images: this.images }
       collectBlocks(payload, acc, this.blockState)
       for (const piece of acc.thinking) {
-        if (!piece) continue
-        this.reasoningParts.push(piece)
-        this.callbacks?.onThinking?.(piece)
+        this.emitThinking(piece, false)
       }
       for (const text of acc.answer) {
         if (!text) continue
-        this.callbacks?.onText?.(text)
         this.texts.push(text)
+        this.emitText(text, false)
       }
       return
     }
 
     if (name === 'SSE_REPLY_END') {
       this.ended = true
+    }
+  }
+
+  private emitThinking(piece: string, allowSingleCharPrefix: boolean): void {
+    if (!piece) return
+    let delta = piece
+    if (
+      this.emittedThinking !== ''
+      && (allowSingleCharPrefix || this.emittedThinking.length > 1)
+      && piece.startsWith(this.emittedThinking)
+    ) {
+      delta = piece.slice(this.emittedThinking.length)
+    }
+    if (!delta) return
+    this.emittedThinking += delta
+    this.reasoningParts.push(delta)
+    this.callbacks?.onThinking?.(delta)
+  }
+
+  private emitText(piece: string, isNotify: boolean): void {
+    if (!piece) return
+    let delta = piece
+    if (!isNotify && this.pendingNotifyText !== '') {
+      if (piece.startsWith(this.pendingNotifyText)) {
+        delta = piece.slice(this.pendingNotifyText.length)
+      }
+      this.pendingNotifyText = ''
+    } else if (
+      this.emittedText !== ''
+      && (isNotify || this.emittedText.length > 1)
+      && piece.startsWith(this.emittedText)
+    ) {
+      delta = piece.slice(this.emittedText.length)
+    }
+    if (!delta) return
+    this.emittedText += delta
+    this.callbacks?.onText?.(delta)
+  }
+
+  /** Snapshot accumulated state without requiring `SSE_REPLY_END` (used on tool handoff). */
+  partialResult(): DoubaoChatResult {
+    const text = assembleReplyText(this.notifyTexts.join(''), this.texts.join('')).trimStart()
+    const uniqueImages = [...new Map(this.images.map((image) => [image.url, image])).values()]
+    return {
+      text,
+      ...(this.model !== undefined ? { model: this.model } : {}),
+      ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
+      ...(this.messageId !== undefined ? { messageId: this.messageId } : {}),
+      ...(this.reasoningParts.length > 0 ? { reasoningText: this.reasoningParts.join('') } : {}),
+      ...(this.intentionAgent !== undefined ? { intentionAgent: this.intentionAgent } : {}),
+      ...(Object.keys(this.telemetry).length > 0 ? { telemetry: this.telemetry } : {}),
+      images: uniqueImages,
+      thinking: this.thinking || this.blockState.sawThinkingBlock === true || this.reasoningParts.length > 0,
     }
   }
 

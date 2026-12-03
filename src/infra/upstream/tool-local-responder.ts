@@ -19,7 +19,6 @@
 import {
   isTaskBookkeeping,
   taskWorkspaceOperationsToDshCalls,
-  unsupportedLocalTaskResult,
   type EmulatedToolCall,
   type InboundTool,
 } from '../../domain/tools/index.ts'
@@ -54,6 +53,7 @@ export interface ToolLocalResponderOptions {
   declaredTools: readonly InboundTool[]
   onToolCalls: (calls: EmulatedToolCall[]) => void
   onFatalError?: (error: DoubaoUpstreamError) => void
+  onActivity?: () => void
   credentials?: DoubaoCredentials
   workspaceRoot?: string
   pollIntervalMs?: number
@@ -96,6 +96,7 @@ export async function runToolLocalResponder(
     declaredTools,
     onToolCalls,
     onFatalError,
+    onActivity,
     workspaceRoot,
   } = options
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_TOOL_LOCAL_POLL_MS
@@ -103,8 +104,6 @@ export async function runToolLocalResponder(
   const maxConsecutiveErrors = options.maxConsecutiveErrors ?? MAX_CONSECUTIVE_TOOL_LOCAL_ERRORS
   const sleep = options.sleep ?? abortableSleep
 
-  const creds = options.credentials ?? session.getCredentials()
-  const msToken = creds.pairs.get('msToken')
   const fp = session.getFingerprint()
   const deviceId = fp?.query?.device_id ?? ''
   const aid = fp?.query?.aid ?? ''
@@ -136,7 +135,7 @@ export async function runToolLocalResponder(
   }
 
   const postToolJson = async (endpoint: string, payload: unknown): Promise<PostOutcome> => {
-    const url = session.buildApiQueryUrl(endpoint, msToken)
+    const url = session.buildApiQueryUrl(endpoint, undefined, options.credentials)
     const headers = session.buildApiHeaders(
       {
         'content-type': 'application/json',
@@ -228,6 +227,7 @@ export async function runToolLocalResponder(
       const agentFinished = body?.agent_finished
 
       if (cmdCall !== undefined) {
+        onActivity?.()
         let inputObj: Record<string, unknown> = {}
         try {
           inputObj = JSON.parse(typeof cmdCall.input === 'string' ? cmdCall.input : '{}') as Record<string, unknown>
@@ -277,7 +277,6 @@ export async function runToolLocalResponder(
             mapped.reason,
           )
         }
-        unsupportedLocalTaskResult(inputObj, handoffReason)
         try {
           const uploaded = await postToolJson(TOOL_LOCAL_UPLOAD_ENDPOINT, {
             device_id: deviceId,

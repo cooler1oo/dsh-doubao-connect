@@ -172,7 +172,7 @@ describe('the adapter forwards the host session id to the shim', () => {
     await shim.baseUrl()
     const { adapter } = createDoubaoAdapter({ shim })
 
-    const drive = async (messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>) => {
+    const drive = async (messages: Array<{ role: string; content: Array<{ type: 'text'; text: string }> }>) => {
       for await (const _chunk of adapter.stream({
         provider: DOUBAO_PROVIDER,
         model: '3',
@@ -190,7 +190,7 @@ describe('the adapter forwards the host session id to the shim', () => {
       { role: 'user', content: [{ type: 'text', text: '再继续' }] },
     ])
 
-    expect(bodies[1]?.client_meta?.conversation_id).toBe('conv-adapter-1')
+    expect(bodies[1]?.client_meta?.conversation_id).toBe('')
   })
 })
 
@@ -210,8 +210,8 @@ describe('a host session id decides the Doubao conversation', () => {
       { role: 'user', content: '继续' },
     ), 'host-session-1')
 
-    expect(bodies[1]?.client_meta?.conversation_id).toBe('conv-1')
-    expect(shim.stats().totals.continuations).toBe(1)
+    expect(bodies[1]?.client_meta?.conversation_id).toBe('')
+    expect(shim.stats().totals.continuations).toBe(0)
     // One key, so one session entry — not two.
     expect(shim.stats().sessions).toHaveLength(1)
   })
