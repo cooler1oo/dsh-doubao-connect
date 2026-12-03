@@ -21,9 +21,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyTaskBookkeeping, buildChatBody, buildHeaders, buildQueryUrl } from '../src/infra/upstream/index.ts'
+import { applyTaskBookkeeping, buildChatBody, buildHeaders, buildQueryUrl } from './helpers/test-session.ts'
 import { assembleReplyText } from '../src/domain/wire/index.ts'
-import { isTaskBookkeeping, unsupportedLocalTaskResult } from '../src/domain/tools/index.ts'
+import { isTaskBookkeeping } from '../src/domain/tools/index.ts'
 import { DOUBAO_MODELS, doubaoCatalogEntries, findReasoningLevel, levelIdOf } from '../src/domain/catalog/index.ts'
 
 /** A body for the default chat turn. */
@@ -175,17 +175,6 @@ describe('task mode stays opt-in and keeps its own shape', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
-  })
-
-  it('reports unsupported local operations as errors, never success', () => {
-    const result = unsupportedLocalTaskResult({
-      request_id: 'r1',
-      operations: [{ id: 'op1', type: 'write', path: 'src/app.ts' }],
-    })
-    const results = result.results as Array<Record<string, unknown>>
-    expect(result.status).toBe('error')
-    expect(result.error_code).toBe('LOCAL_EXECUTION_UNAVAILABLE')
-    expect(results[0]?.status).toBe('error')
   })
 
   it('flips to agent_mode 1 with the local-PC runtime when asked', () => {

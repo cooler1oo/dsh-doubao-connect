@@ -28,7 +28,7 @@ import {
 } from '../src/infra/account/index.ts'
 import { ConversationStore } from '../src/domain/session/index.ts'
 import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
-import { fetchQuota, invalidateQuotaCache } from '../src/infra/quota/index.ts'
+import { fetchQuota } from '../src/infra/quota/index.ts'
 import { UpstreamTransport } from '../src/infra/upstream/index.ts'
 import { TurnExecutor } from '../src/app/turn/index.ts'
 import {
@@ -145,12 +145,10 @@ let dir = ''
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'doubao-review-fixes-'))
-  invalidateQuotaCache()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  invalidateQuotaCache()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -323,13 +321,15 @@ describe('Review Fix #2: Lane A inter-attempt throttling (2000ms + 0..400ms jitt
     vi.stubGlobal('fetch', fetchMock)
 
     const transport = new UpstreamTransport()
-    const result = await session.withTurnSlot(undefined, (lease) =>
-      transport.sendTurn(lease, session, 'hello', { taskMode: true }),
-    )
+    await expect(
+      session.withTurnSlot(undefined, (lease) =>
+        transport.sendTurn(lease, session, 'hello', { taskMode: true }),
+      ),
+    ).rejects.toMatchObject({ code: 710010702 })
 
-    expect(result.text).toBe('plain fallback reply')
-    expect(chatCalls).toBe(2)
-    expect(sleepCalls).toEqual([2_200])
+    // Per ADR-0002 v2 & #33: never silently downgrade TaskMode to plain chat
+    expect(chatCalls).toBe(1)
+    expect(sleepCalls).toEqual([])
   })
 
   it('TurnExecutor 710020202 continuation retry calls lease.waitRetryDelay() without re-entering withTurnSlot', async () => {

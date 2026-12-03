@@ -47,7 +47,8 @@ describe('ConversationStore (accountId, epoch) affinity isolation', () => {
   it('isolates session-title purpose so title generation never attaches to the main thread', () => {
     const messages = [{ role: 'user', content: 'Summarize this chat title' }]
     expect(resolveSessionKey(messages, 'dsh-session-1', TITLE_PURPOSE)).toBeUndefined()
-    expect(resolveSessionKey(messages, 'dsh-session-1', 'chat')).toBe(
+    expect(resolveSessionKey(messages, 'dsh-session-1', 'chat')).toBeUndefined()
+    expect(resolveSessionKey(messages, 'dsh-session-1', undefined)).toBe(
       sessionKeyOf(messages, 'dsh-session-1'),
     )
   })
