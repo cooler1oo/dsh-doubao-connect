@@ -17,7 +17,7 @@ import {
   settingsFilePath,
   withStoredSettings,
   writeStoredSetting,
-} from '../src/doubao-store.ts'
+} from '../src/infra/settings/index.ts'
 
 let dir: string
 let file: string

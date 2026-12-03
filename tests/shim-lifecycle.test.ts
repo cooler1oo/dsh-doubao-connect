@@ -10,7 +10,7 @@
 import { EventEmitter } from 'node:events'
 import type { ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRequestLifecycle } from '../src/doubao-shim.ts'
+import { createRequestLifecycle } from '../src/app/shim/index.ts'
 
 class FakeResponse extends EventEmitter {
   writableEnded = false

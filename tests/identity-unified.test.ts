@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { invalidateRenewals, streamChat } from '../src/doubao-upstream.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { invalidateRenewals, streamChat } from '../src/infra/upstream/index.ts'
 
 const credentials: DoubaoCredentials = {
   ok: true,

@@ -23,3 +23,18 @@ export {
   probeAccount,
   type SendTurnOptions,
 } from './upstream-transport.ts'
+
+export {
+  applyRenewals,
+  buildChatBody,
+  buildGeneralTaskParam,
+  buildHeaders,
+  buildQueryUrl,
+  chat,
+  clearRiskCircuit,
+  invalidateRenewals,
+  riskCircuitRemainingMs,
+  streamChat,
+  taskModeEnabled,
+  type DoubaoBrowserFingerprint,
+} from './default-client.ts'

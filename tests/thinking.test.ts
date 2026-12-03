@@ -10,9 +10,9 @@
  * These cases are transcribed from a captured stream (2026-10-23), not invented.
  */
 import { describe, expect, it } from 'vitest'
-import { collectBlocks } from '../src/doubao-upstream.ts'
-import { DEEP_THINK_OFF, DEEP_THINK_ON, needDeepThinkValue, supportsReasoning } from '../src/doubao-catalog.ts'
-import { buildChatBody } from '../src/doubao-upstream.ts'
+import { collectBlocks } from '../src/domain/wire/index.ts'
+import { DEEP_THINK_OFF, DEEP_THINK_ON, needDeepThinkValue, supportsReasoning } from '../src/domain/catalog/index.ts'
+import { buildChatBody } from '../src/infra/upstream/index.ts'
 
 const THINKING_ID = '10519372686251266'
 const ANSWER_ID = '10519372686251299'

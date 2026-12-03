@@ -12,11 +12,11 @@
 import { readFileSync } from 'node:fs'
 
 const FILES = {
-  'cli-probe.ts': 'src/cli-probe.ts',
-  'doubao-upstream.ts': 'src/doubao-upstream.ts',
-  'doubao-catalog.ts': 'src/doubao-catalog.ts',
-  'doubao-shim.ts': 'src/doubao-shim.ts',
-  'doubao-adapter.ts': 'src/doubao-adapter.ts',
+  'cli-probe.ts': 'src/app/cli/cli-probe.ts',
+  'doubao-upstream.ts': 'src/domain/wire/request-body.ts',
+  'doubao-catalog.ts': 'src/domain/catalog/model-registry.ts',
+  'doubao-shim.ts': 'src/app/turn/turn-executor.ts',
+  'doubao-adapter.ts': 'src/app/adapter/doubao-adapter.ts',
 }
 
 const src = Object.fromEntries(

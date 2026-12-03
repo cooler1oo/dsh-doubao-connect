@@ -1,7 +1,7 @@
 // 真实工具集的鲁棒性测试：用 DSH 实际的 edit 工具形状（old_string/new_string
 // 里含引号、换行、反斜杠），验证围栏 JSON 能不能活着走完全程。
 // 这是「模拟」最可能崩的地方 —— 之前的沙箱测试全是简单字符串。
-import { createDoubaoShim } from '../lib/index.js'
+import { createDoubaoShim } from '../src/app/shim/index.ts'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 
 const DIR = 'E:/tmp/dsh-edit-test'

@@ -1,5 +1,5 @@
 // 端到端：走 shim 的 OpenAI 接口选「豆包 生图」，把结果落到本地文件。
-import { createDoubaoShim } from '../lib/index.js'
+import { createDoubaoShim } from '../src/app/shim/index.ts'
 import { writeFileSync } from 'node:fs'
 
 const shim = createDoubaoShim()

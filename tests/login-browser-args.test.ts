@@ -5,7 +5,7 @@
  * kept: it carries the device identity across runs.
  */
 import { describe, expect, it } from 'vitest'
-import { loginBrowserArgs } from '../src/doubao-auth-browser.ts'
+import { loginBrowserArgs } from '../src/infra/account/index.ts'
 
 const PROFILE = 'C:/Users/x/.dsh/dsh-doubao-connect-browser-profile'
 

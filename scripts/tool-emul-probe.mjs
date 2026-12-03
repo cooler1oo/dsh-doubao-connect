@@ -3,7 +3,7 @@
 //   {"name":"write_file","arguments":{"path":"...","content":"..."}}
 // 本脚本解析并真实执行，然后把结果作为 [tool result] 消息回给模型，直到它不再调用。
 // 目的：用数据回答「豆包当 driver 靠不靠谱」，不是最终实现。
-import { createDoubaoShim } from '../lib/index.js'
+import { createDoubaoShim } from '../src/app/shim/index.ts'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 
 const SANDBOX = 'E:/tmp/dsh-tool-test'

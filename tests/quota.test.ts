@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { findWindow, millisUntilReset, normalizeWindow, type DoubaoQuota } from '../src/doubao-quota.ts'
+import { findWindow, millisUntilReset, normalizeWindow, type DoubaoQuota } from '../src/infra/quota/index.ts'
 
 /**
  * The payload shapes this account actually receives, captured from the live

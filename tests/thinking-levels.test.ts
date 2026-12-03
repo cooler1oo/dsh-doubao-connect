@@ -7,10 +7,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
-import { toPiModel } from '../src/doubao-adapter.ts'
-import { DOUBAO_PROVIDER, findReasoningLevel, type DoubaoModelInfo } from '../src/doubao-catalog.ts'
-import { requestOptions } from '../src/doubao-shim.ts'
-import { buildChatBody } from '../src/doubao-upstream.ts'
+import { toPiModel } from '../src/app/adapter/index.ts'
+import { DOUBAO_PROVIDER, findReasoningLevel, type DoubaoModelInfo } from '../src/domain/catalog/index.ts'
+import { requestOptions } from '../src/app/shim/index.ts'
+import { buildChatBody } from '../src/infra/upstream/index.ts'
 
 /** 三档：mimo-v2-6-flash 的菜单只发布 低(3) / 中(4) / 高(5)。 */
 const MIMO: DoubaoModelInfo = {

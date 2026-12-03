@@ -24,3 +24,15 @@ export {
   type ModelDiscoveryDeps,
   type ModelDiscoveryService,
 } from './model-discovery.ts'
+
+export {
+  defaultModelRegistry,
+  discoverAllCachedModels,
+  discoverModels,
+  discoveryCacheDirs,
+  invalidateDiscovery,
+  liveModels,
+  readPreferencesEntries,
+  refreshDiscovery,
+  staticModels,
+} from './default-discovery.ts'

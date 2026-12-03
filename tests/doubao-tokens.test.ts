@@ -5,7 +5,7 @@ import {
   estimateTextTokens,
   estimateToolsTokens,
   resolveChatUsage,
-} from '../src/doubao-tokens.ts'
+} from '../src/domain/tokens/index.ts'
 
 describe('doubao-tokens estimation & OpenAI usage resolution', () => {
   it('returns 0 for empty text and stays at or above the 4-chars/token floor for any non-empty string', () => {

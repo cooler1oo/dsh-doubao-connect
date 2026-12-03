@@ -6,7 +6,7 @@
 import { createServer, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
-import { captureFingerprintFromPort } from '../src/doubao-auth-browser.ts'
+import { captureFingerprintFromPort } from '../src/infra/account/index.ts'
 
 let server: Server | undefined
 let wss: WebSocketServer | undefined

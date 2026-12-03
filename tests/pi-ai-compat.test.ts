@@ -3,12 +3,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { Context, ProviderStreams } from '@earendil-works/pi-ai'
-import { generationOf, piAiRuntimeFor } from '../src/pi-ai-runtime.ts'
+import { generationOf, piAiRuntimeFor } from '../src/app/adapter/index.ts'
 import {
   adaptLegacyPiAiContext,
   foldModernContext,
   withLegacyContext,
-} from '../src/doubao-adapter.ts'
+} from '../src/app/adapter/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packageJson = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as Record<string, any>

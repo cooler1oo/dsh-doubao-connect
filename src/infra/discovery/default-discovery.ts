@@ -1,36 +1,22 @@
 /**
- * Thin compatibility facade wiring legacy auth/profile/upstream modules into
- * `src/infra/discovery/` during expand-contract migration.
+ * Default model-discovery singleton wired to `src/infra/account/`.
  *
- * @module dsh-doubao-connect/discovery
+ * @module dsh-doubao-connect/infra/discovery/default
  */
-import { findDoubaoUserDataDir, loadDoubaoCredentials } from './doubao-auth.ts'
-import { listDoubaoProfiles } from './doubao-profile.ts'
 import {
   ACTION_BAR_BRIEF_LIST_ENDPOINT,
-  buildHeaders,
-  buildQueryUrl,
   DEFAULT_BOT_ID,
-} from './doubao-upstream.ts'
+} from '../../domain/wire/index.ts'
+import type { DiscoveredEntry, DoubaoModelInfo } from '../../domain/catalog/index.ts'
 import {
-  TASK_MODE_PREFIX,
-  type DiscoveredEntry,
-  type DoubaoModelInfo,
-} from './domain/catalog/index.ts'
-import {
-  createModelDiscovery,
-  DISCOVERY_TTL_MS,
-  parseBriefListResponse,
-  parseCacheBuffer,
-} from './infra/discovery/index.ts'
-
-export {
-  DISCOVERY_TTL_MS,
-  parseBriefListResponse,
-  parseCacheBuffer,
-  TASK_MODE_PREFIX,
-  type DiscoveredEntry,
-}
+  buildApiHeaders,
+  buildApiQueryUrl,
+  findDoubaoUserDataDir,
+  listDoubaoProfiles,
+  loadDoubaoCredentials,
+  readAccountFingerprint,
+} from '../account/index.ts'
+import { createModelDiscovery } from './model-discovery.ts'
 
 function candidateProfileDirs(): string[] {
   const dirs: string[] = []
@@ -50,11 +36,16 @@ function candidateProfileDirs(): string[] {
 async function fetchBriefListHttp(): Promise<unknown | undefined> {
   const credentials = loadDoubaoCredentials()
   if (!credentials.ok) return undefined
+  const fp = readAccountFingerprint()
   const response = await fetch(
-    buildQueryUrl(ACTION_BAR_BRIEF_LIST_ENDPOINT, credentials.pairs.get('msToken')),
+    buildApiQueryUrl(ACTION_BAR_BRIEF_LIST_ENDPOINT, fp, credentials.pairs.get('msToken')),
     {
       method: 'POST',
-      headers: buildHeaders(credentials, { 'content-type': 'application/json' }),
+      headers: buildApiHeaders({
+        fingerprint: fp,
+        cookieHeader: credentials.header,
+        extra: { 'content-type': 'application/json' },
+      }),
       body: JSON.stringify({ language_code: 'zh', bot_id: DEFAULT_BOT_ID }),
     },
   )

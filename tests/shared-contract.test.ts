@@ -35,7 +35,7 @@ import {
   TOOL_EMULATION_FIELD,
   enabledIdsOf as configEnabledIdsOf,
   toolEmulationOf as configToolEmulationOf,
-} from '../src/doubao-config.ts'
+} from '../src/app/status/index.ts'
 import {
   DOUBAO_AUTH_PATH as STATUS_AUTH_PATH,
   DOUBAO_CATALOG_PATH as STATUS_CATALOG_PATH,
@@ -43,7 +43,7 @@ import {
   DOUBAO_SAVE_PATH as STATUS_SAVE_PATH,
   DOUBAO_STATS_PATH as STATUS_STATS_PATH,
   WRITE_HEADER,
-} from '../src/doubao-status.ts'
+} from '../src/app/status/index.ts'
 
 describe('src/shared contract defaults and parity', () => {
   it('unifies toolEmulation default to true across shared, client, and backend config', () => {

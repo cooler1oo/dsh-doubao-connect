@@ -20,7 +20,7 @@ import {
   listDoubaoProfiles,
   PROFILE_ENV,
   setProfileOverride,
-} from '../src/doubao-profile.ts'
+} from '../src/infra/account/index.ts'
 
 let root: string
 
