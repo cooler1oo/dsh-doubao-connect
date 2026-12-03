@@ -176,6 +176,11 @@ export function apply(
       enabledModelIds: effectiveIds(current),
       modelsProvider: liveModels,
       onBaseUrlReady: notifyAdapters,
+      resolveAttachments: () => ctx.get?.('attachments') as never,
+      resolveProcessPath: (hostPath) => {
+        const fsService = ctx.get?.('fs') as { processPathFromHostPath?: (p: string) => string | undefined } | undefined
+        return fsService?.processPathFromHostPath?.(hostPath)
+      },
     })
     invalidateAdapter = invalidate
 

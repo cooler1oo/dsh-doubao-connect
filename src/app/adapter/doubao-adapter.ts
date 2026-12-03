@@ -6,9 +6,9 @@
 import { createProvider } from '@earendil-works/pi-ai'
 import type { Api, AuthContext, Context, CredentialStore, Message, Model, Provider, ProviderStreams } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
-import { resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiAdapterOptions, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
@@ -177,6 +177,10 @@ export interface DoubaoAdapterOptions {
   enabledModelIds?: string[] | undefined
   modelsProvider?: () => readonly DoubaoModelInfo[]
   onBaseUrlReady?: () => void
+  /** Resolve the host's durable attachment service for pi-ai image inputs. */
+  resolveAttachments?: NonNullable<PiAiAdapterOptions['resolveAttachments']>
+  /** Map a host attachment path into the active tool execution world. */
+  resolveProcessPath?: (hostPath: string) => string | undefined
 }
 
 export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapter {
@@ -244,6 +248,16 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     },
     auth: INERT_AUTH,
     resolveApiKey: async () => shim.token(),
+    ...(options.resolveAttachments === undefined
+      ? {}
+      : {
+          resolveAttachments: options.resolveAttachments,
+          resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
+            attachments,
+            hostPath => options.resolveProcessPath?.(hostPath),
+            ref,
+          ),
+        }),
   })
 
   return {

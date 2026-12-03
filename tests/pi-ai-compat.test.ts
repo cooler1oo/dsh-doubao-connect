@@ -6,6 +6,7 @@ import type { Context, ProviderStreams } from '@earendil-works/pi-ai'
 import { generationOf, piAiRuntimeFor } from '../src/app/adapter/index.ts'
 import {
   adaptLegacyPiAiContext,
+  createDoubaoAdapter,
   foldModernContext,
   withLegacyContext,
 } from '../src/app/adapter/index.ts'
@@ -94,5 +95,28 @@ describe('pi-ai 兼容配置与上下文桥接', () => {
       expect((context.messages as Array<{ role: string }>)[0]?.role).toBe('system')
     }
     expect((wrapped as unknown as { marker: string }).marker).toBe('kept')
+  })
+
+  it('createDoubaoAdapter 透传 resolveAttachments 与 resolveImageAccess 给 PiAiAdapter', () => {
+    const fakeAttachments = { marker: 'durable-attachments' }
+    const fakeShim = {
+      baseUrlSync: () => 'http://127.0.0.1:43210',
+      baseUrl: async () => 'http://127.0.0.1:43210',
+      token: () => 'tok',
+      close: async () => {},
+    } as never
+    const { adapter } = createDoubaoAdapter({
+      shim: fakeShim,
+      resolveAttachments: () => fakeAttachments as never,
+      resolveProcessPath: (p) => `/proc/${p}`,
+    })
+    const cfg = (adapter as unknown as {
+      config?: {
+        resolveAttachments?: () => unknown
+        resolveImageAccess?: unknown
+      }
+    }).config
+    expect(cfg?.resolveAttachments?.()).toBe(fakeAttachments)
+    expect(typeof cfg?.resolveImageAccess).toBe('function')
   })
 })
