@@ -145,10 +145,13 @@ export class DoubaoStatsTracker {
   private readonly byModel = new Map<string, DoubaoModelStatsView>()
   private readonly sessions = new Map<string, DoubaoSessionStatsEntryView>()
 
+  private readonly maxSessions: number
+
   constructor(
-    private readonly maxSessions: number = DOUBAO_STATS_MAX_SESSIONS,
+    maxSessions: number = DOUBAO_STATS_MAX_SESSIONS,
     now: number = Date.now(),
   ) {
+    this.maxSessions = maxSessions
     this.startedAt = now
     this.updatedAt = now
   }

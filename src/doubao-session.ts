@@ -151,10 +151,16 @@ export function continuationDelta(
 export class ConversationStore {
   private readonly entries = new Map<string, SessionState>()
 
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+
   constructor(
-    private readonly ttlMs: number = SESSION_TTL_MS,
-    private readonly maxEntries: number = SESSION_MAX_ENTRIES,
-  ) {}
+    ttlMs: number = SESSION_TTL_MS,
+    maxEntries: number = SESSION_MAX_ENTRIES,
+  ) {
+    this.ttlMs = ttlMs
+    this.maxEntries = maxEntries
+  }
 
   get(key: string | undefined, now = Date.now()): SessionState | undefined {
     if (key === undefined) return undefined

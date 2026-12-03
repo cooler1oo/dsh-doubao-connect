@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Full Cohesion &amp; Coupling Architecture Review · cooler1oo/dsh-doubao-connect</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+    </script>
+    <style>
+      .seam { border-style: dashed; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+      .mermaid svg { max-width: 100%; height: auto; }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header -->
+      <header class="border-b border-stone-200 pb-6 space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h1 class="text-3xl font-serif font-semibold tracking-tight text-slate-900">
+            Full Cohesion &amp; Coupling Review · <span class="font-mono text-2xl">cooler1oo/dsh-doubao-connect</span>
+          </h1>
+          <span class="text-sm font-mono text-slate-500">2026-12-03 · 31 files · 15,133 LOC · 0 cycles</span>
+        </div>
+        <!-- Compact metrics strip -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono">
+          <div class="bg-white border border-stone-200 rounded-lg px-3 py-2">
+            <div class="text-slate-400 uppercase">Files &gt; 450L</div>
+            <div class="text-lg font-semibold text-red-700">11 / 31</div>
+          </div>
+          <div class="bg-white border border-stone-200 rounded-lg px-3 py-2">
+            <div class="text-slate-400 uppercase">Mutable Globals</div>
+            <div class="text-lg font-semibold text-red-700">25 (9 files)</div>
+          </div>
+          <div class="bg-white border border-stone-200 rounded-lg px-3 py-2">
+            <div class="text-slate-400 uppercase">Max Exports</div>
+            <div class="text-lg font-semibold text-amber-700">54 (upstream)</div>
+          </div>
+          <div class="bg-white border border-stone-200 rounded-lg px-3 py-2">
+            <div class="text-slate-400 uppercase">Star Re-exports</div>
+            <div class="text-lg font-semibold text-amber-700">9 (index.ts)</div>
+          </div>
+          <div class="bg-white border border-stone-200 rounded-lg px-3 py-2">
+            <div class="text-slate-400 uppercase">Cycles</div>
+            <div class="text-lg font-semibold text-emerald-700">0 (DAG)</div>
+          </div>
+        </div>
+        <!-- Compact legend -->
+        <div class="flex flex-wrap items-center gap-6 text-xs uppercase tracking-wider text-slate-600 pt-1">
+          <span class="inline-flex items-center gap-2">
+            <span class="w-4 h-3 border border-slate-400 bg-white inline-block rounded-sm"></span>
+            Module
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="w-6 border-t-2 border-dashed border-indigo-500 inline-block"></span>
+            Seam
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="w-6 border-t-2 border-red-600 inline-block"></span>
+            Leakage / Drift
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="w-4 h-3 deep inline-block rounded-sm"></span>
+            Deep Module
+          </span>
+        </div>
+      </header>
+
+      <!-- Target 4-layer Modularization Blueprint -->
+      <section class="bg-white rounded-xl border border-stone-200 p-6 space-y-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-xl font-serif font-semibold text-slate-900">Target Unidirectional Four-Layer Module Map</h2>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-indigo-50 text-indigo-800">Gate: scripts/check-arch.mjs · ≤450L/file</span>
+        </div>
+        <div class="rounded-lg border border-slate-200 bg-stone-50 p-4">
+          <pre class="mermaid">
+flowchart LR
+  CLIENT["src/client/\n(UI + CardController)"] --> SHARED["src/shared/\n(Pure contracts, paths, defaults)"]
+  DOMAIN["src/domain/\n(Catalog, Reasoning, Session,\nWire Codec, Tools, Tokens, Stats)"] --> SHARED
+  INFRA["src/infra/\n(DPAPI, AccountSession, CDP,\nUpstream HTTP, Upload, Discovery, Store)"] --> DOMAIN
+  INFRA --> SHARED
+  APP["src/app/\n(TurnExecutor, LoopbackShim,\nStatusRoutes, PiAiAdapter, CLI)"] --> INFRA
+  APP --> DOMAIN
+  APP --> SHARED
+  ROOT["src/index.ts\n(Sole composition root)"] --> APP
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  classDef seam stroke:#4f46e5,stroke-dasharray:5 5,fill:#eef2ff,color:#312e81;
+  class SHARED seam
+  class DOMAIN,INFRA,APP deep
+          </pre>
+        </div>
+      </section>
+
+      <!-- Candidates -->
+      <section id="candidates" class="space-y-10">
+
+        <!-- Candidate 1 -->
+        <article id="cand-1" class="bg-white rounded-xl border border-stone-200 p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">
+              1. Unify Account Session, Renewals &amp; Browser Identity behind one deep module
+            </h2>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-slate-100 text-slate-700">ports &amp; adapters</span>
+            </div>
+          </div>
+
+          <p class="font-mono text-xs text-slate-500 leading-relaxed">
+            src/doubao-auth.ts (521L · Ca=9) · src/doubao-upstream.ts (L129–193, L1870–1914) · src/doubao-auth-browser.ts (L521–638) · src/doubao-status.ts (L226–237, L520–625) · src/doubao-quota.ts · src/doubao-discovery.ts
+          </p>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 min-h-[300px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-2">Before · 7 Scattered Globals &amp; Incomplete Fan-Out</div>
+              <pre class="mermaid">
+flowchart TB
+  LOGIN["status.ts onSignedIn"] -.clears 4.-> AUTH["auth.ts (cached)"]
+  LOGIN -.clears.-> REN["upstream.ts (renewals)"]
+  LOGIN -.clears.-> QUO["quota.ts (cached)"]
+  LOGIN -.clears.-> DIS["discovery.ts (memo)"]
+  LOGIN -.MISSED!.-> FP["upstream.ts (cachedBrowserFingerprint)"]
+  LOGIN -.MISSED!.-> PROF["status.ts (cachedProfile)"]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+  class FP,PROF leak
+              </pre>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 min-h-[300px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-2">After · Deep AccountSession Module + 2 Adapters</div>
+              <pre class="mermaid">
+flowchart TB
+  CALLERS["Shim · Status · Quota · Discovery · Upload"] --> SEAM{{"AccountSession Interface"}}
+  SEAM -.Phase 1.-> SA["SingleAccountAdapter"]
+  SEAM -.Phase 2.-> PA["AccountPoolAdapter"]
+  SA --> DEEP["Deep Implementation\nDPAPI · renewals · fingerprint · sid_guard · epoch"]
+  PA --> DEEP
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  classDef seam stroke:#4f46e5,stroke-dasharray:5 5,fill:#eef2ff,color:#312e81;
+  class DEEP deep
+  class SEAM seam
+              </pre>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-sm text-slate-700">
+            <p><strong class="text-slate-900">Problem:</strong> Account credentials, cookie renewals, browser fingerprint, and derived caches sit in 7 module-level globals; re-login misses <span class="font-mono">cachedBrowserFingerprint</span> (inviting <span class="font-mono">710022004</span> risk challenges), and single-account assumptions block Phase 2 pooling.</p>
+            <p><strong class="text-slate-900">Solution:</strong> Concentrate credential sealing, cookie rotation, fingerprint I/O, <span class="font-mono">sid_guard</span> expiry, and session epoch invalidation behind one deep Account Session module injected at the shim and status seams.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs font-mono">
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Two adapters justify the seam</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Locality: one invalidation epoch</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Fixes stale fingerprint bug</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 2 -->
+        <article id="cand-2" class="bg-white rounded-xl border border-stone-200 p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">
+              2. Collapse Model Registry, Discovery &amp; Reasoning-Level Translation
+            </h2>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-slate-100 text-slate-700">local-substitutable</span>
+            </div>
+          </div>
+
+          <p class="font-mono text-xs text-slate-500 leading-relaxed">
+            src/doubao-catalog.ts (599L · 42 exports) · src/doubao-discovery.ts (598L) · src/doubao-adapter.ts (L219–266) · src/doubao-shim.ts (L237–353) · src/doubao-upstream.ts (L604–610)
+          </p>
+
+          <!-- Cross-section diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center space-y-2.5 min-h-[280px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-1">Before · Triple Translation Across 5 Modules</div>
+              <div class="border-l-4 border-slate-400 bg-white pl-3 py-2 rounded-r text-xs font-mono">
+                adapter.ts: medium → <span class="text-indigo-700 font-semibold">'mid'</span> / 自动 → <span class="text-indigo-700 font-semibold">'8'</span>
+              </div>
+              <div class="border-l-4 border-red-600 bg-red-50 pl-3 py-2 rounded-r text-xs font-mono text-red-900">
+                shim.ts toDoubaoLevel(): drops 'mid' &amp; '8' → undefined!
+              </div>
+              <div class="border-l-4 border-red-600 bg-red-50 pl-3 py-2 rounded-r text-xs font-mono text-red-900">
+                upstream.ts: undefined → silently falls back to 'high' (5)
+              </div>
+              <div class="border-l-4 border-amber-500 bg-white pl-3 py-2 rounded-r text-xs font-mono text-amber-900">
+                isTaskModel() split across catalog.ts + shim.ts + upstream.ts
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center min-h-[280px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · One Deep ModelRegistry Module</div>
+              <div class="deep text-white rounded-lg p-5 space-y-3">
+                <div class="border-b border-dashed border-indigo-400 pb-2">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-indigo-300">ModelRegistry Interface</div>
+                  <div class="text-xs font-mono text-white mt-1">descriptors() · resolveTurnRoute(model, effort)</div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-300/85">
+                  <div class="px-2 py-1.5 rounded bg-slate-800/70">Static + HTTP + LevelDB merge</div>
+                  <div class="px-2 py-1.5 rounded bg-slate-800/70">Single verified ladder fallback</div>
+                  <div class="px-2 py-1.5 rounded bg-slate-800/70">Canonical ordinal resolution</div>
+                  <div class="px-2 py-1.5 rounded bg-slate-800/70">Single taskMode + skill table</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-sm text-slate-700">
+            <p><strong class="text-slate-900">Problem:</strong> Reasoning levels and <span class="font-mono">taskMode</span> are translated three times across five modules, already causing a live bug where <span class="font-mono">medium</span> (<span class="font-mono">'mid'</span>) and <span class="font-mono">'8'</span> silently degrade to <span class="font-mono">'high'</span>.</p>
+            <p><strong class="text-slate-900">Solution:</strong> Deepen catalog + discovery into one Model Registry module that owns both picker descriptors and canonical inbound-to-upstream route resolution.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs font-mono">
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Delete toDoubaoLevel &amp; ladderOf</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Locality: one routing truth</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Round-trip invariant tests</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 3 -->
+        <article id="cand-3" class="bg-white rounded-xl border border-stone-200 p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">
+              3. Extract a Deep Turn Executor &amp; split Upstream Wire Codec from Transport
+            </h2>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-slate-100 text-slate-700">mock</span>
+            </div>
+          </div>
+
+          <p class="font-mono text-xs text-slate-500 leading-relaxed">
+            src/doubao-upstream.ts (2,553L · 54 exports) · src/doubao-shim.ts (1,570L · Ce=11) · src/doubao-session.ts (193L) · src/doubao-upload.ts (424L)
+          </p>
+
+          <!-- Mass diagram -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center min-h-[290px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-3">Before · God Modules + Split Stream/JSON Paths</div>
+              <div class="space-y-2">
+                <div class="border-2 border-red-500 bg-red-50 rounded-lg p-3">
+                  <div class="text-xs uppercase font-semibold text-red-700">doubao-shim.ts (1,570L · Ce=11)</div>
+                  <div class="text-[11px] font-mono text-red-900 mt-1">streamCompletion (has 710020202 retry) ≠ stream:false (missing retry &amp; revoke)</div>
+                </div>
+                <div class="border-2 border-red-500 bg-red-50 rounded-lg p-3">
+                  <div class="text-xs uppercase font-semibold text-red-700">doubao-upstream.ts (2,553L · 54 exports)</div>
+                  <div class="text-[11px] font-mono text-red-900 mt-1">Wire codec + SSE parser + tool_local + risk circuit + relay rescue</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center min-h-[290px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-3">After · Thin HTTP Framing + Deep Turn &amp; Codec Modules</div>
+              <div class="space-y-2">
+                <div class="border border-slate-300 bg-white rounded-lg px-3 py-2 text-xs font-mono">
+                  LoopbackShim (app): HTTP guard + OpenAI SSE/JSON framing only
+                </div>
+                <div class="deep text-white rounded-lg p-3.5 space-y-1.5">
+                  <div class="text-xs uppercase tracking-wider font-semibold text-indigo-300">TurnExecutor (app) · 1 interface for stream &amp; JSON</div>
+                  <div class="text-[11px] font-mono text-slate-300">Session continuity · 710020202 retry · image upload cache · tool emulation · stats</div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                  <div class="border border-dashed border-indigo-400 bg-indigo-50 text-indigo-950 rounded px-2.5 py-2">WireCodec (domain, pure)</div>
+                  <div class="border border-dashed border-indigo-400 bg-indigo-50 text-indigo-950 rounded px-2.5 py-2">UpstreamTransport (infra)</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-sm text-slate-700">
+            <p><strong class="text-slate-900">Problem:</strong> <span class="font-mono">doubao-upstream.ts</span> exposes 54 symbols across 6 concerns, while <span class="font-mono">doubao-shim.ts</span> duplicates turn orchestration across streaming and non-streaming branches (leaving <span class="font-mono">stream:false</span> without <span class="font-mono">710020202</span> retry or <span class="font-mono">session_dead</span> revocation).</p>
+            <p><strong class="text-slate-900">Solution:</strong> Extract a deep Turn Executor module shared by both SSE and JSON responses, and split <span class="font-mono">doubao-upstream.ts</span> into a pure domain Wire Codec module plus a narrow infra Transport adapter.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs font-mono">
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Interface shrinks 54 → 3</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Zero stream vs JSON drift</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">In-process turn tests (no sockets)</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 4 -->
+        <article id="cand-4" class="bg-white rounded-xl border border-stone-200 p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">
+              4. Unify Settings Store, Shared Host/Client Contract &amp; Loopback Guard
+            </h2>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">Strong</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-slate-100 text-slate-700">local-substitutable</span>
+            </div>
+          </div>
+
+          <p class="font-mono text-xs text-slate-500 leading-relaxed">
+            src/doubao-config.ts · src/doubao-store.ts · src/doubao-status.ts (689L) · src/index.ts (519L) · src/client/contract.ts (375L) · src/client/DoubaoQuotaCard.tsx (1,126L)
+          </p>
+
+          <!-- Call-graph collapse -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center space-y-2 min-h-[280px] text-xs font-mono">
+              <div class="text-xs uppercase tracking-wider font-sans font-semibold text-slate-500 mb-1">Before · Duplicated Contracts &amp; 5-File Settings Glue</div>
+              <div class="border border-red-400 bg-red-50 text-red-900 rounded px-3 py-1.5">host toolEmulationOf() = true ≠ client contract.ts = false</div>
+              <div class="border border-red-400 bg-red-50 text-red-900 rounded px-3 py-1.5">adapter.ts [] = empty ≠ catalog.ts [] = all models</div>
+              <div class="border border-amber-400 bg-amber-50 text-amber-900 rounded px-3 py-1.5">shim /quota ≠ status /quota · 2 loopback guards</div>
+              <div class="border border-slate-300 bg-white rounded px-3 py-1.5">DoubaoQuotaCard.tsx (1,126L): fetch + poll + 6 views</div>
+            </div>
+
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-5 flex flex-col justify-center space-y-2.5 min-h-[280px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">After · Shared Contract + Deep SettingsStore + Thin UI</div>
+              <div class="border-2 border-dashed border-indigo-500 bg-indigo-50 rounded-lg px-3.5 py-2 text-xs font-mono text-indigo-950">
+                src/shared/ — paths, payload views, single toolEmulationOf / enabledIds
+              </div>
+              <div class="deep text-white rounded-lg px-3.5 py-2.5 text-xs font-mono">
+                SettingsStore (infra) — snapshot() · update() · subscribe()
+              </div>
+              <div class="deep text-white rounded-lg px-3.5 py-2.5 text-xs font-mono">
+                LoopbackGuard + CardController — 1 guard, 1 quota view, slim TSX
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-sm text-slate-700">
+            <p><strong class="text-slate-900">Problem:</strong> Lack of a shared contract module caused opposite <span class="font-mono">toolEmulation</span> defaults across host and client, drifted <span class="font-mono">/quota</span> payloads, and bloated <span class="font-mono">DoubaoQuotaCard.tsx</span> to 1,126 lines.</p>
+            <p><strong class="text-slate-900">Solution:</strong> Extract zero-Node <span class="font-mono">src/shared/</span> contracts, deepen <span class="font-mono">SettingsStore</span> and <span class="font-mono">LoopbackGuard</span>, and move polling/fetch state out of <span class="font-mono">DoubaoQuotaCard.tsx</span> into a client controller module.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs font-mono">
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Eliminates host/client drift</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Locality: one settings truth</li>
+            <li class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-900 border border-emerald-200">Delete 9 star re-exports</li>
+          </ul>
+        </article>
+
+        <!-- Candidate 5 -->
+        <article id="cand-5" class="bg-white rounded-xl border border-stone-200 p-6 space-y-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-serif font-semibold text-slate-900">
+              5. Extract a Shared CDP Browser Session module for Login &amp; Relay
+            </h2>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">Worth exploring</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-slate-100 text-slate-700">mock</span>
+            </div>
+          </div>
+
+          <p class="font-mono text-xs text-slate-500 leading-relaxed">
+            src/doubao-auth-browser.ts (792L · 19 exports) · src/doubao-browser-relay.ts (381L)
+          </p>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 min-h-[250px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-slate-500 mb-2">Before · Relay Reaches Into Auth Internals</div>
+              <pre class="mermaid">
+flowchart LR
+  R[doubao-browser-relay] -.imports findBrowser,\nopenSocket, profileDir.-> AB["doubao-auth-browser\n(792L: Chromium + CDP + Login)"]
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class R,AB leak
+              </pre>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-stone-50 p-4 min-h-[250px]">
+              <div class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-2">After · Shared CDP Session Seam</div>
+              <pre class="mermaid">
+flowchart LR
+  L[BrowserLogin] --> CDP["CdpSession Module\n(launch · target · rpc)"]
+  R[BrowserRelay] --> CDP
+  classDef deep fill:#0f172a,color:#f8fafc,stroke:#0f172a;
+  class CDP deep
+              </pre>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-sm text-slate-700">
+            <p><strong class="text-slate-900">Problem:</strong> <span class="font-mono">doubao-auth-browser.ts</span> mixes Chromium spawning and raw WebSocket CDP framing with login polling, forcing <span class="font-mono">doubao-browser-relay.ts</span> to import its internal primitives and making login untestable without a real browser.</p>
+            <p><strong class="text-slate-900">Solution:</strong> Extract a focused CDP Browser Session module shared by both login and browser relay, with an injected CDP adapter for deterministic login state-machine tests.</p>
+          </div>
+
+          <ul class="flex flex-wrap gap-2 text-xs font-mono">
+            <li class="px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200">Two callers justify the seam</li>
+            <li class="px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200">Testable login state machine</li>
+            <li class="px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200">Cuts 792L file in half</li>
+          </ul>
+        </article>
+
+      </section>
+
+      <!-- Top Recommendation -->
+      <section id="top-recommendation" class="deep text-white rounded-xl p-8 space-y-3 shadow-md">
+        <div class="text-xs uppercase tracking-wider font-semibold text-emerald-300">Top Recommendation</div>
+        <h2 class="text-2xl font-serif font-semibold">
+          Start with #1 (AccountSession) + #4 (src/shared/ &amp; SettingsStore) before Phase 2
+        </h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Establishing the <span class="font-mono">src/shared/</span> contract seam and the <span class="font-mono">AccountSession</span> seam first fixes 3 of the 4 live bugs immediately (stale fingerprint, opposite <span class="font-mono">toolEmulation</span> defaults, drifted <span class="font-mono">/quota</span>) and clears the structural blocker for Phase 2 multi-account pooling, while paving the way for an automated <span class="font-mono">scripts/check-arch.mjs</span> gate.
+        </p>
+        <div class="pt-2">
+          <a href="#cand-1" class="inline-flex items-center gap-1.5 text-sm font-mono text-emerald-300 hover:text-emerald-200 underline underline-offset-4">
+            Jump to Candidate #1 →
+          </a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

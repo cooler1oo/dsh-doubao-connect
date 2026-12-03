@@ -100,7 +100,10 @@ class Cdp {
   }>()
   private readonly listeners = new Map<string, Set<(params: Record<string, unknown>) => void>>()
 
-  private constructor(private readonly socket: SocketLike) {
+  private readonly socket: SocketLike
+
+  private constructor(socket: SocketLike) {
+    this.socket = socket
     socket.addEventListener('message', (raw: unknown) => {
       const data = (raw as { data?: unknown }).data
       if (typeof data !== 'string') return

@@ -26,15 +26,23 @@ import { invalidateDiscovery } from './doubao-discovery.ts'
 import { invalidateRenewals } from './doubao-upstream.ts'
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
+import {
+  DOUBAO_AUTH_PATH,
+  DOUBAO_CATALOG_PATH,
+  DOUBAO_QUOTA_PATH,
+  DOUBAO_SAVE_PATH,
+  DOUBAO_STATS_PATH,
+  DOUBAO_WRITE_HEADER,
+} from './shared/index.ts'
 
 /** Route path, relative to the plugin mount point. */
-export const DOUBAO_QUOTA_PATH = '/plugins/dsh-doubao-connect/quota'
+export { DOUBAO_QUOTA_PATH }
 
 /** Route serving the model checklist's catalog. */
-export const DOUBAO_CATALOG_PATH = '/plugins/dsh-doubao-connect/catalog'
+export { DOUBAO_CATALOG_PATH }
 
 /** Route serving live runtime session & token usage statistics. */
-export const DOUBAO_STATS_PATH = '/plugins/dsh-doubao-connect/stats'
+export { DOUBAO_STATS_PATH }
 
 /** Hostnames an inbound browser request may come from. */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -67,7 +75,7 @@ function loopbackOrigin(req: IncomingMessage): boolean {
  * and these routes never approve one, so a hostile tab can no longer flip
  * the model switches or start a sign-in window even though it can reach the port.
  */
-export const WRITE_HEADER = 'x-dsh-doubao-write'
+export const WRITE_HEADER = DOUBAO_WRITE_HEADER
 
 /** Host header must be loopback: a rebound name still sends its own Host. */
 function loopbackHostHeader(req: IncomingMessage): boolean {
@@ -270,7 +278,7 @@ export interface WebServerLike {
 }
 
 /** Route the card writes settings through. */
-export const DOUBAO_SAVE_PATH = '/plugins/dsh-doubao-connect/__save'
+export { DOUBAO_SAVE_PATH }
 
 /**
  * Minimal shape of the `settings` service the presentation claim needs.
@@ -485,7 +493,7 @@ export function registerDoubaoCatalogRoute(
  * ------------------------------------------------------------------ */
 
 /** Route the card reads the session state through, and starts a sign-in on. */
-export const DOUBAO_AUTH_PATH = '/plugins/dsh-doubao-connect/auth'
+export { DOUBAO_AUTH_PATH }
 
 /**
  * The session payload.
