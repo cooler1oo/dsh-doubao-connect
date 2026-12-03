@@ -4,6 +4,7 @@
  *
  *   node lib/cli-doctor.js
  *   node lib/cli-doctor.js --json
+ *   node lib/cli-doctor.js --force
  *   node lib/cli-doctor.js --fingerprint
  *   dsh-doubao-connect-doctor --verify
  *   node lib/cli-doctor.js --resume
@@ -16,6 +17,7 @@ import {
 } from '../../domain/catalog/index.ts'
 import { classifyDoubaoFailure, DoubaoUpstreamError } from '../../domain/wire/index.ts'
 import {
+  AccountSession,
   CORE_AUTH_COOKIE_NAMES,
   REQUIRED_COOKIE_NAMES,
   captureBrowserFingerprint,
@@ -58,8 +60,15 @@ function missingPeer(name: string): boolean {
   }
 }
 
+export interface DoctorOptions {
+  force?: boolean
+  session?: AccountSession
+}
+
 /** Run every check. Never throws: a failed check is data, not a crash. */
-export async function runDoctor(): Promise<DoctorReport> {
+export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorReport> {
+  const force = options.force === true
+  const session = options.session ?? new AccountSession()
   const checks: DoctorCheck[] = []
 
   // ---- 1. credentials -------------------------------------------------
@@ -92,7 +101,7 @@ export async function runDoctor(): Promise<DoctorReport> {
       checks.push({
         name: 'identity',
         status: 'fail',
-        detail: '还没有网页身份，直连会以桌面端身份发请求（容易触发 710022004）；运行 dsh-doubao-connect-doctor --fingerprint',
+        detail: '缺少网页指纹（fingerprint_missing），插件将 Fail-Closed 拦截所有直连请求；请运行 dsh-doubao-connect-doctor --fingerprint 或在设置卡片重新扫码登录',
       })
     } else if (/SamanthaDoubao/i.test(fingerprint.userAgent)) {
       checks.push({
@@ -114,7 +123,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   if (!credentials.ok) {
     checks.push({ name: 'account', status: 'skip', detail: 'no credentials' })
   } else {
-    const account = await probeAccount(credentials)
+    const account = await probeAccount(credentials, session)
     checks.push({
       name: 'account',
       status: account.ok ? 'ok' : 'fail',
@@ -173,7 +182,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   if (!credentials.ok) {
     checks.push({ name: 'quota', status: 'skip', detail: 'no credentials' })
   } else {
-    const quota = await fetchQuota({ force: true })
+    const quota = await fetchQuota({ session, ...(force ? { force: true } : {}) })
     const describeWindow = (window: ReturnType<typeof findWindow>): string => {
       if (window === undefined) return 'not offered'
       if (window.startsOnUse === true && window.resetUnknown === true) {
@@ -196,7 +205,7 @@ export async function runDoctor(): Promise<DoctorReport> {
     const fiveHour = findWindow(quota, 'five_hour')
     const weekly = findWindow(quota, 'weekly')
     const grant = findWindow(quota, 'incentive')
-    const view = await doubaoQuotaView()
+    const view = await doubaoQuotaView({ session })
     checks.push({
       name: 'quota',
       status: quota.error === undefined ? 'ok' : 'fail',
@@ -258,6 +267,7 @@ export { classifyDoubaoFailure, DoubaoUpstreamError }
 export interface DoctorCliDeps {
   openOfficialChat?: () => Promise<OpenOfficialChatResult>
   clearRiskCircuit?: () => void
+  runDoctor?: (options: DoctorOptions) => Promise<DoctorReport>
   writeStdout?: (chunk: string) => void
   writeStderr?: (chunk: string) => void
 }
@@ -313,7 +323,9 @@ export async function runDoctorCli(argv: string[] = process.argv.slice(2), deps:
   }
 
   const json = argv.includes('--json')
-  const report = await runDoctor()
+  const force = argv.includes('--force')
+  const run = deps.runDoctor ?? runDoctor
+  const report = await run({ force })
   writeStdout(json ? JSON.stringify(report, null, 2) + '\n' : renderText(report) + '\n')
   process.exitCode = report.ok ? 0 : 1
 }

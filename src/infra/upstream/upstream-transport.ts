@@ -118,13 +118,7 @@ export class UpstreamTransport {
     const isTask = taskModeEnabled(options, process.env.DSH_DOUBAO_CONNECT_TASK)
     const fingerprint = session.getFingerprint()
     const url = session.buildApiQueryUrl(CHAT_ENDPOINT, msToken)
-    const headers = options.credentials !== undefined
-      ? buildApiHeaders({
-          fingerprint,
-          cookieHeader: session.applyRenewals(credentials.header),
-          extra: { 'content-type': 'application/json' },
-        })
-      : session.buildApiHeaders({ 'content-type': 'application/json' })
+    const headers = session.buildApiHeaders({ 'content-type': 'application/json' }, options.credentials)
 
     const bodyObj = buildChatBody(
       prompt,
@@ -272,6 +266,7 @@ export class UpstreamTransport {
       const taskRuntimeMissing = error instanceof DoubaoUpstreamError
         && (error.code === CODE_TASK_RUNTIME_UNAVAILABLE || /agent_err_real_answer/.test(error.message))
       if (!wantedTask || !taskRuntimeMissing || emittedText) throw error
+      await lease.waitRetryDelay()
       return await executeAttempt(false)
     }
   }
@@ -287,10 +282,12 @@ export async function probeAccount(
   const url = session !== undefined
     ? session.buildApiQueryUrl(ACCOUNT_ENDPOINT)
     : buildApiQueryUrl(ACCOUNT_ENDPOINT, fingerprint)
-  const headers = buildApiHeaders({
-    fingerprint,
-    cookieHeader: session !== undefined ? session.applyRenewals(credentials.header) : credentials.header,
-  })
+  const headers = session !== undefined
+    ? session.buildApiHeaders(undefined, credentials)
+    : buildApiHeaders({
+        fingerprint,
+        cookieHeader: credentials.header,
+      })
   delete headers['content-type']
   delete headers['last-event-id']
   try {

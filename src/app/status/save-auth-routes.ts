@@ -14,6 +14,9 @@ import {
   loadDoubaoCredentials,
   parseSidGuardExpiry,
   saveBrowserCredentials,
+  type AccountSession,
+  type AccountSessionProvider,
+  type BrowserLoginResult,
 } from '../../infra/account/index.ts'
 import { invalidateDiscovery } from '../../infra/discovery/index.ts'
 import { invalidateQuotaCache } from '../../infra/quota/index.ts'
@@ -89,8 +92,8 @@ export function registerDoubaoSaveRoute(
   })
 }
 
-function authView(): DoubaoAuthView {
-  const credentials = loadDoubaoCredentials()
+function authView(session?: AccountSession): DoubaoAuthView {
+  const credentials = session !== undefined ? session.getCredentials() : loadDoubaoCredentials()
   const expiresAt = credentials.ok ? parseSidGuardExpiry(credentials.pairs) : null
   return {
     ok: true,
@@ -103,8 +106,16 @@ function authView(): DoubaoAuthView {
 
 export function registerDoubaoAuthRoute(
   ctx: { webServer: WebServerLike },
-  deps: { onSignedIn?: () => void } = {},
+  deps: {
+    sessionProvider?: AccountSessionProvider
+    session?: AccountSession
+    browserLogin?: () => Promise<BrowserLoginResult>
+    saveCredentials?: (pairs: Map<string, string>) => void
+    onSignedIn?: () => void
+  } = {},
 ): () => void {
+  const runLogin = deps.browserLogin ?? (() => browserLogin())
+  const persistCredentials = deps.saveCredentials ?? ((pairs: Map<string, string>) => { saveBrowserCredentials(pairs) })
   return ctx.webServer.register({
     kind: 'exact',
     path: DOUBAO_AUTH_PATH,
@@ -114,10 +125,11 @@ export function registerDoubaoAuthRoute(
         return
       }
       if (!guardStatusRequest(req, res, { write: req.method === 'POST' })) return
+      const session = deps.session ?? deps.sessionProvider?.getPrimary()
 
       if (req.method === 'GET') {
         try {
-          sendJson(res, 200, authView())
+          sendJson(res, 200, authView(session))
         } catch (error: unknown) {
           sendJson(res, 200, {
             ok: false, signedIn: false, expiresAt: null,
@@ -140,31 +152,32 @@ export function registerDoubaoAuthRoute(
         return
       }
 
-      let result
+      let result: BrowserLoginResult
       try {
-        result = await browserLogin()
+        result = await runLogin()
       } catch (error: unknown) {
-        sendJson(res, 200, { ...authView(), signedIn: false, detail: safeMessage(error) } satisfies DoubaoAuthView)
+        sendJson(res, 200, { ...authView(session), signedIn: false, detail: safeMessage(error) } satisfies DoubaoAuthView)
         return
       }
       if (result.ok !== true || result.pairs === undefined) {
         sendJson(res, 200, {
-          ...authView(), signedIn: false,
+          ...authView(session), signedIn: false,
           detail: result.reason ?? '浏览器登录未完成',
         } satisfies DoubaoAuthView)
         return
       }
       try {
-        saveBrowserCredentials(result.pairs)
+        persistCredentials(result.pairs)
         invalidateCredentialCache()
         invalidateRenewals()
-        invalidateQuotaCache()
+        invalidateQuotaCache(session?.accountId)
         invalidateDiscovery()
+        session?.onRelogin(result.pairs, result.capturedFingerprint)
         deps.onSignedIn?.()
-        sendJson(res, 200, authView())
+        sendJson(res, 200, authView(session))
       } catch (error: unknown) {
         sendJson(res, 200, {
-          ...authView(), signedIn: false,
+          ...authView(session), signedIn: false,
           detail: `登录成功但凭据保存失败：${safeMessage(error)}`,
         } satisfies DoubaoAuthView)
       }

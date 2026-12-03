@@ -11,7 +11,11 @@ import {
 import type { DoubaoQuotaView, DoubaoQuotaWindowView as QuotaWindowView } from '../../shared/index.ts'
 import { doubaoCatalogEntries, type DoubaoCatalogEntry, type DoubaoModelInfo } from '../../domain/catalog/index.ts'
 import type { DoubaoStatsView } from '../../domain/stats/index.ts'
-import { describeProfileLocation } from '../../infra/account/index.ts'
+import {
+  describeProfileLocation,
+  type AccountSession,
+  type AccountSessionProvider,
+} from '../../infra/account/index.ts'
 import { invalidateDiscovery } from '../../infra/discovery/index.ts'
 import { fetchQuota, invalidateQuotaCache, projectQuotaView } from '../../infra/quota/index.ts'
 import { guardStatusRequest, readJsonBody, safeMessage, sendJson, type WebServerLike } from './http-helpers.ts'
@@ -20,27 +24,48 @@ export { DOUBAO_CATALOG_PATH, DOUBAO_QUOTA_PATH, DOUBAO_STATS_PATH }
 export type { DoubaoQuotaView, QuotaWindowView }
 
 const PROFILE_LOCATION_TTL_MS = 5 * 60 * 1000
-let cachedProfile: { at: number; value: string } | undefined
 
-function cachedProfileLocation(): string {
-  const now = Date.now()
-  if (cachedProfile !== undefined && now - cachedProfile.at < PROFILE_LOCATION_TTL_MS) {
-    return cachedProfile.value
-  }
-  const value = describeProfileLocation()
-  cachedProfile = { at: now, value }
-  return value
-}
-
-export async function doubaoQuotaView(options: { force?: boolean } = {}): Promise<DoubaoQuotaView> {
-  const quota = await fetchQuota(options.force === true ? { force: true } : {})
-  return projectQuotaView(quota, cachedProfileLocation())
+export async function doubaoQuotaView(
+  options: {
+    force?: boolean
+    session?: AccountSession
+    profileResolver?: () => string
+  } = {},
+): Promise<DoubaoQuotaView> {
+  const quota = await fetchQuota({
+    ...(options.force === true ? { force: true } : {}),
+    ...(options.session === undefined ? {} : { session: options.session }),
+  })
+  const profile = (options.profileResolver ?? describeProfileLocation)()
+  return projectQuotaView(quota, profile)
 }
 
 export function registerDoubaoQuotaRoute(
   ctx: { webServer: WebServerLike },
-  deps: { onRefresh?: () => void } = {},
+  deps: {
+    sessionProvider?: AccountSessionProvider
+    session?: AccountSession
+    onRefresh?: () => void
+    describeProfile?: () => string
+  } = {},
 ): () => void {
+  let cachedProfile: { at: number; epoch: number | undefined; value: string } | undefined
+
+  const resolveProfileLocation = (session?: AccountSession): string => {
+    const now = Date.now()
+    const epoch = session?.getEpoch()
+    if (
+      cachedProfile !== undefined
+      && cachedProfile.epoch === epoch
+      && now - cachedProfile.at < PROFILE_LOCATION_TTL_MS
+    ) {
+      return cachedProfile.value
+    }
+    const value = (deps.describeProfile ?? describeProfileLocation)()
+    cachedProfile = { at: now, epoch, value }
+    return value
+  }
+
   return ctx.webServer.register({
     kind: 'exact',
     path: DOUBAO_QUOTA_PATH,
@@ -50,13 +75,19 @@ export function registerDoubaoQuotaRoute(
         return
       }
       if (!guardStatusRequest(req, res, { write: req.method === 'POST' })) return
+      const session = deps.session ?? deps.sessionProvider?.getPrimary()
       const force = req.method === 'POST'
       if (force) {
-        invalidateQuotaCache()
+        invalidateQuotaCache(session?.accountId)
+        cachedProfile = undefined
         deps.onRefresh?.()
       }
       try {
-        sendJson(res, 200, await doubaoQuotaView(force ? { force: true } : {}))
+        sendJson(res, 200, await doubaoQuotaView({
+          ...(force ? { force: true } : {}),
+          ...(session === undefined ? {} : { session }),
+          profileResolver: () => resolveProfileLocation(session),
+        }))
       } catch (error: unknown) {
         sendJson(res, 500, { error: safeMessage(error) })
       }

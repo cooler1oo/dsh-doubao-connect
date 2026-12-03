@@ -236,11 +236,11 @@ export async function fetchQuota(options: FetchQuotaOptions = {}): Promise<Douba
     const url = session !== undefined
       ? session.buildApiQueryUrl(QUOTA_ENDPOINT, msToken)
       : buildApiQueryUrl(QUOTA_ENDPOINT, readAccountFingerprint(), msToken)
-    const headers = session !== undefined && options.credentials === undefined
-      ? session.buildApiHeaders({ 'content-type': 'application/json' })
+    const headers = session !== undefined
+      ? session.buildApiHeaders({ 'content-type': 'application/json' }, options.credentials)
       : buildApiHeaders({
-          fingerprint: session?.getFingerprint() ?? readAccountFingerprint(),
-          cookieHeader: session !== undefined ? session.applyRenewals(credentials.header) : credentials.header,
+          fingerprint: readAccountFingerprint(),
+          cookieHeader: credentials.header,
           extra: { 'content-type': 'application/json' },
         })
 
