@@ -32,6 +32,10 @@ export interface SessionState {
   accountId?: string
   /** Owning session epoch when scoped by affinity. */
   epoch?: number
+  /** Normalized SHA-256 prefix hash of previously sent messages. */
+  prefixHash?: string
+  /** Number of leading messages covered by `prefixHash`. */
+  prefixHashCount?: number
 }
 
 /** A conversation nobody has touched for 7 days is dropped. */
@@ -91,7 +95,7 @@ export function resolveSessionKey(
   hostSessionId?: string,
   purpose?: string,
 ): string | undefined {
-  if (purpose === TITLE_PURPOSE) return undefined
+  if (purpose !== undefined && purpose.trim() !== '') return undefined
   return sessionKeyOf(messages, hostSessionId)
 }
 
@@ -100,13 +104,36 @@ export function resolveSessionKey(
  *
  * Requires a stored conversation id AND a strictly longer transcript.
  */
+/** Compute a normalized SHA-256 hash of the leading `count` messages. */
+export function messagesPrefixHash(
+  messages: readonly InboundMessage[],
+  count: number,
+): string {
+  const limit = Math.min(Math.max(0, count), messages.length)
+  const parts: string[] = []
+  for (let i = 0; i < limit; i += 1) {
+    const msg = messages[i]
+    const role = msg?.role ?? 'user'
+    const content = typeof msg?.content === 'string'
+      ? msg.content
+      : JSON.stringify(msg?.content ?? '')
+    parts.push(`${role}\u0000${content}`)
+  }
+  return sha256Hex(parts.join('\u0001'))
+}
+
 export function isContinuation(
   messages: readonly InboundMessage[] | undefined,
   state: SessionState | undefined,
 ): state is SessionState {
   if (state === undefined) return false
   if (!Array.isArray(messages)) return false
-  return messages.length > state.messageCount
+  if (messages.length <= state.messageCount) return false
+  if (state.prefixHash !== undefined) {
+    const count = state.prefixHashCount ?? state.messageCount
+    if (messagesPrefixHash(messages, count) !== state.prefixHash) return false
+  }
+  return true
 }
 
 /**
@@ -156,6 +183,7 @@ export class ConversationStore {
     messageCount: number,
     now = Date.now(),
     affinity?: SessionAffinity,
+    prefix?: { prefixHash?: string; prefixHashCount?: number },
   ): void {
     if (key === undefined || conversationId === '') return
     const mapKey = scopedKey(key, affinity)
@@ -166,6 +194,8 @@ export class ConversationStore {
       messageCount,
       at: now,
       ...(affinity === undefined ? {} : { accountId: affinity.accountId, epoch: affinity.epoch }),
+      ...(prefix?.prefixHash === undefined ? {} : { prefixHash: prefix.prefixHash }),
+      ...(prefix?.prefixHashCount === undefined ? {} : { prefixHashCount: prefix.prefixHashCount }),
     })
     if (this.entries.size <= this.maxEntries) return
     for (const oldest of this.entries.keys()) {

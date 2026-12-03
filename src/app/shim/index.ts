@@ -39,7 +39,7 @@ export function requestOptions(parsed: {
 
 export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
   return createLoopbackShim({
-    getLiveModels: liveModels,
+    ...(options.hostBridge === undefined && options.getLiveModels === undefined ? { getLiveModels: liveModels } : {}),
     ...options,
   })
 }

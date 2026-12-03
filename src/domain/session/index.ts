@@ -13,6 +13,7 @@ export {
   TITLE_PURPOSE,
   continuationDelta,
   isContinuation,
+  messagesPrefixHash,
   resolveSessionKey,
   sessionKeyOf,
   type InboundMessage,

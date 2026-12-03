@@ -15,6 +15,7 @@ export {
   requestOptions,
   type InboundChatMessage,
   type InboundChatRequest,
+  type TurnEvent,
   type TurnExecuteInput,
   type TurnExecuteResult,
   type TurnExecutorDeps,

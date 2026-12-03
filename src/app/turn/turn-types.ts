@@ -44,12 +44,20 @@ export interface TurnStreamCallbacks {
   onText?: (delta: string) => void
 }
 
+export type TurnEvent =
+  | { type: 'activity' }
+  | { type: 'thinking'; delta: string }
+  | { type: 'text'; delta: string }
+  | { type: 'tool_calls'; calls: readonly EmulatedToolCall[] }
+  | { type: 'finish'; finishReason: 'stop' | 'tool_calls'; usage: UsageBreakdown; modelId: string }
+
 export interface TurnExecuteInput {
   request: InboundChatRequest
   hostSessionId?: string
   purpose?: string
   signal?: AbortSignal
   callbacks?: TurnStreamCallbacks
+  onEvent?: (event: TurnEvent) => void
 }
 
 export interface TurnExecuteResult {
@@ -69,7 +77,8 @@ export interface TurnExecuteResult {
 
 export type UploadImageFn = (
   image: PendingImage,
-  options: { credentials: DoubaoCredentials; signal?: AbortSignal; session?: AccountSession },
+  options: { credentials: DoubaoCredentials; signal?: AbortSignal; session?: AccountSession
+    capturedEpoch?: number },
 ) => Promise<DoubaoAttachment>
 
 export type UploadImagesFn = (

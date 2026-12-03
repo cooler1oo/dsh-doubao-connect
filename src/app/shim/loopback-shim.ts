@@ -34,6 +34,7 @@ import {
 } from '../../infra/account/index.ts'
 import { UpstreamTransport } from '../../infra/upstream/index.ts'
 import type { DoubaoModelInfo } from '../../domain/catalog/index.ts'
+import type { HostBridge } from '../host-bridge.ts'
 import {
   TurnExecutor,
   type InboundChatRequest,
@@ -65,6 +66,7 @@ export interface DoubaoShim {
 }
 
 export interface DoubaoShimOptions {
+  hostBridge?: HostBridge
   resolveCredentials?: () => DoubaoCredentials
   toolEmulation?: () => boolean
   getLiveModels?: () => readonly DoubaoModelInfo[]
@@ -165,8 +167,16 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
     stats: statsTracker,
     transport,
     ...(options.resolveCredentials === undefined ? {} : { resolveCredentials: options.resolveCredentials }),
-    ...(options.toolEmulation === undefined ? {} : { toolEmulation: options.toolEmulation }),
-    ...(options.getLiveModels === undefined ? {} : { getLiveModels: options.getLiveModels }),
+    ...(options.toolEmulation !== undefined
+      ? { toolEmulation: options.toolEmulation }
+      : options.hostBridge !== undefined
+        ? { toolEmulation: () => options.hostBridge!.isToolEmulationEnabled() }
+        : {}),
+    ...(options.getLiveModels !== undefined
+      ? { getLiveModels: options.getLiveModels }
+      : options.hostBridge !== undefined
+        ? { getLiveModels: () => options.hostBridge!.getLiveModels() }
+        : {}),
     ...(options.uploadImage === undefined ? {} : { uploadImage: options.uploadImage }),
   })
 
@@ -257,7 +267,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
             index: 0,
             message: {
               role: 'assistant',
-              content: turn.content === '' ? ' ' : turn.content,
+              content: turn.content === '' && turn.toolCalls.length > 0 ? null : turn.content,
               ...(turn.reasoningText !== undefined && turn.reasoningText !== ''
                 ? { reasoning_content: turn.reasoningText }
                 : {}),
@@ -310,64 +320,59 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
         })
       }
 
+      const ensureRole = (modelId: string): void => {
+        if (roleSent) return
+        sendChunk(modelId, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
+        roleSent = true
+      }
+
       try {
-        const turn = await executor.execute({
+        await executor.execute({
           request: parsed,
           ...(hostSessionId === undefined ? {} : { hostSessionId }),
           ...(purpose === undefined ? {} : { purpose }),
           signal: lifecycle.signal,
-          callbacks: {
-            onThinking: (delta) => {
-              lifecycle.onActivity()
-              if (!roleSent) {
-                sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-                roleSent = true
-              }
-              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { reasoning_content: delta }, finish_reason: null }] })
-            },
-            onText: (delta) => {
-              lifecycle.onActivity()
-              if (!roleSent) {
-                sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-                roleSent = true
-              }
-              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })
-            },
+          onEvent: (event) => {
+            lifecycle.onActivity()
+            if (event.type === 'activity') return
+            if (event.type === 'thinking') {
+              ensureRole(modelIdForStream)
+              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { reasoning_content: event.delta }, finish_reason: null }] })
+              return
+            }
+            if (event.type === 'text') {
+              ensureRole(modelIdForStream)
+              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { content: event.delta }, finish_reason: null }] })
+              return
+            }
+            if (event.type === 'tool_calls') {
+              ensureRole(modelIdForStream)
+              event.calls.forEach((call, index) => {
+                sendChunk(modelIdForStream, {
+                  choices: [{
+                    index: 0,
+                    delta: {
+                      tool_calls: [{
+                        index,
+                        id: call.id,
+                        type: 'function',
+                        function: { name: call.name, arguments: call.arguments },
+                      }],
+                    },
+                    finish_reason: null,
+                  }],
+                })
+              })
+              return
+            }
+            ensureSseHeaders()
+            ensureRole(event.modelId)
+            sendChunk(event.modelId, { choices: [{ index: 0, delta: {}, finish_reason: event.finishReason }] })
+            if (parsed.stream_options?.include_usage !== false) {
+              sendChunk(event.modelId, { choices: [], usage: event.usage.openai })
+            }
           },
         })
-
-        ensureSseHeaders()
-        if (!roleSent) {
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-          roleSent = true
-        }
-        if (turn.emulate) {
-          const visible = turn.visibleAnswerText.trim() === '' ? ' ' : turn.visibleAnswerText
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { content: visible }, finish_reason: null }] })
-          turn.toolCalls.forEach((call, index) => {
-            sendChunk(turn.modelId, {
-              choices: [{
-                index: 0,
-                delta: {
-                  tool_calls: [{
-                    index,
-                    id: call.id,
-                    type: 'function',
-                    function: { name: call.name, arguments: call.arguments },
-                  }],
-                },
-                finish_reason: null,
-              }],
-            })
-          })
-        }
-        if (turn.imageMarkdown !== '') {
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { content: `\n\n${turn.imageMarkdown}` }, finish_reason: null }] })
-        }
-        sendChunk(turn.modelId, { choices: [{ index: 0, delta: {}, finish_reason: turn.finishReason }] })
-        if (parsed.stream_options?.include_usage !== false) {
-          sendChunk(turn.modelId, { choices: [], usage: turn.usage.openai })
-        }
         if (!res.writableEnded) {
           res.write('data: [DONE]\n\n')
           res.end()
