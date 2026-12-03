@@ -14,7 +14,7 @@ import {
   readBrowserFingerprint,
   sanitizeFingerprintQuery,
   writeBrowserFingerprint,
-} from '../src/doubao-auth-browser.ts'
+} from '../src/infra/account/index.ts'
 
 const APP_URL = 'https://www.doubao.com/alice/slot/action_bar_v3/brief_list'
   + '?aid=497858&device_id=7123456789&device_platform=web&client_platform=web'

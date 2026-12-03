@@ -21,7 +21,7 @@
  * so treat a failure here as "re-read the Host's schema.js".
  */
 import { describe, expect, it } from 'vitest'
-import { Config, TOOL_EMULATION_FIELD, ENABLED_MODEL_IDS_FIELD } from '../src/doubao-config.ts'
+import { Config, TOOL_EMULATION_FIELD, ENABLED_MODEL_IDS_FIELD } from '../src/app/status/index.ts'
 
 /** Host `lib/types/schema.js` -> `volatileForm()`. */
 function volatileForm(schema: any): unknown {

@@ -10,8 +10,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DOUBAO_AUTH_PATH, DOUBAO_SAVE_PATH, registerDoubaoAuthRoute, registerDoubaoSaveRoute } from '../src/doubao-status.ts'
-import { readStoredSettings, SettingsStore, writeStoredSetting } from '../src/doubao-store.ts'
+import { DOUBAO_AUTH_PATH, DOUBAO_SAVE_PATH, registerDoubaoAuthRoute, registerDoubaoSaveRoute } from '../src/app/status/index.ts'
+import { readStoredSettings, SettingsStore, writeStoredSetting } from '../src/infra/settings/index.ts'
 
 interface Captured {
   status: number

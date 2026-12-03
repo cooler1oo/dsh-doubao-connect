@@ -4,44 +4,35 @@
  *
  *   node lib/cli-doctor.js
  *   node lib/cli-doctor.js --json
- *
- * Four checks, each reported independently so one failure does not hide the
- * rest:
- *
- *   1. credentials  the Doubao profile is found and the cookie jar decrypts
- *   2. account      the server accepts that session
- *   3. provider     the plugin assembles: shim binds a loopback port, the
- *                   adapter builds, the catalog and quota route respond
- *   4. quota        both consumption windows are readable
- *
- * NOTHING here sends an inference request, so it is safe to run repeatedly.
- * Credentials are never printed: only counts, names and booleans.
+ *   node lib/cli-doctor.js --fingerprint
+ *   dsh-doubao-connect-doctor --verify
+ *   node lib/cli-doctor.js --resume
  */
-import {
-  loadDoubaoCredentials,
-  describeProfileLocation,
-  CORE_AUTH_COOKIE_NAMES,
-  REQUIRED_COOKIE_NAMES,
-  listDoubaoProfiles,
-  PROFILE_ENV,
-} from './doubao-auth.ts'
-import { probeAccount, clearRiskCircuit, classifyDoubaoFailure, DoubaoUpstreamError } from './doubao-upstream.ts'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { browserRelayAvailable, openOfficialChat } from './doubao-browser-relay.ts'
-import { captureBrowserFingerprint, readBrowserFingerprint, writeBrowserFingerprint } from './doubao-auth-browser.ts'
-import { fetchQuota, findWindow, formatDuration, millisUntilReset } from './doubao-quota.ts'
-import { createDoubaoShim } from './doubao-shim.ts'
-import { createDoubaoAdapter } from './doubao-adapter.ts'
 import {
   DOUBAO_MODELS,
   DOUBAO_PROVIDER,
   DOUBAO_PROVIDER_DISPLAY_NAME,
   discoverDoubaoModels,
-} from './doubao-catalog.ts'
-import { doubaoQuotaView, DOUBAO_QUOTA_PATH } from './doubao-status.ts'
-import { discoverAllCachedModels, liveModels } from './doubao-discovery.ts'
+} from '../../domain/catalog/index.ts'
+import { classifyDoubaoFailure, DoubaoUpstreamError } from '../../domain/wire/index.ts'
+import {
+  CORE_AUTH_COOKIE_NAMES,
+  REQUIRED_COOKIE_NAMES,
+  captureBrowserFingerprint,
+  describeProfileLocation,
+  listDoubaoProfiles,
+  loadDoubaoCredentials,
+  openOfficialChat,
+  readBrowserFingerprint,
+  writeBrowserFingerprint,
+  type OpenOfficialChatResult,
+} from '../../infra/account/index.ts'
+import { discoverAllCachedModels, liveModels } from '../../infra/discovery/index.ts'
+import { fetchQuota, findWindow, formatDuration, millisUntilReset } from '../../infra/quota/index.ts'
+import { clearRiskCircuit, probeAccount } from '../../infra/upstream/index.ts'
+import { createDoubaoAdapter } from '../adapter/index.ts'
+import { createDoubaoShim } from '../shim/index.ts'
+import { DOUBAO_QUOTA_PATH, doubaoQuotaView } from '../status/index.ts'
 
 export type CheckStatus = 'ok' | 'fail' | 'skip'
 
@@ -58,14 +49,6 @@ export interface DoctorReport {
   checks: DoctorCheck[]
 }
 
-/**
- * Which peer dependency a check needs, absent?
- *
- * Resolution goes through `import.meta.resolve` rather than `require.resolve`:
- * pi-ai and the dsh-* packages are ESM-only with an `exports` map that carries
- * no `require` condition, so `require.resolve` reports them missing even when
- * they are installed and perfectly loadable.
- */
 function missingPeer(name: string): boolean {
   try {
     import.meta.resolve(name)
@@ -80,13 +63,6 @@ export async function runDoctor(): Promise<DoctorReport> {
   const checks: DoctorCheck[] = []
 
   // ---- 1. credentials -------------------------------------------------
-  // The session comes from the browser sign-in, so a missing Doubao profile is
-  // NOT a credential failure — it only means the desktop app is not installed,
-  // which this source does not need. Reporting it as a failure would tell a
-  // perfectly working browser-only install to go fix something unrelated.
-  //
-  // The profile list is still collected: model discovery reads it, so "which
-  // copy did it find" stays the first question a bug report has to answer.
   const profiles = listDoubaoProfiles()
   const credentials = loadDoubaoCredentials()
   if (!credentials.ok) {
@@ -98,10 +74,8 @@ export async function runDoctor(): Promise<DoctorReport> {
       name: 'credentials',
       status: coreMissing.length === 0 ? 'ok' : 'fail',
       detail: `${credentials.pairs.size} cookies in the sealed browser session; ${present.length}/${REQUIRED_COOKIE_NAMES.length} session cookies present`,
-      // Names and counts only — never values.
       data: {
         source: 'browser (sealed DPAPI file)',
-        // Absent here is informational, not a fault: see the comment above.
         profile: profiles.length > 0 ? describeProfileLocation() : 'no Doubao app profile (not needed)',
         candidates: profiles.map((entry) => `${entry.dir} (via ${entry.source})`),
         cookieCount: credentials.pairs.size,
@@ -110,9 +84,6 @@ export async function runDoctor(): Promise<DoctorReport> {
   }
 
   // ---- 2. identity ----------------------------------------------------
-  // The session is a WEB session (QR login), so the requests must present the
-  // web identity. Without a captured fingerprint the client falls back to the
-  // desktop one — the exact mismatch that invites 710022004.
   if (!credentials.ok) {
     checks.push({ name: 'identity', status: 'skip', detail: 'no credentials' })
   } else {
@@ -169,10 +140,6 @@ export async function runDoctor(): Promise<DoctorReport> {
         const { adapter, invalidate } = createDoubaoAdapter({ shim })
         invalidate()
 
-        // Exercise the shim's own guards, both directions:
-        //  * the REAL secret reaches /healthz (the loopback surface is live);
-        //  * a WRONG secret is refused (the surface is locked down).
-        // Both stay inside the shim — no upstream traffic either way.
         const authed = { Authorization: `Bearer ${shim.token()}` }
         const health = await fetch(`${base}/healthz`, { headers: authed })
         const unauthorized = await fetch(`${base}/healthz`, {
@@ -232,9 +199,6 @@ export async function runDoctor(): Promise<DoctorReport> {
     const view = await doubaoQuotaView()
     checks.push({
       name: 'quota',
-      // A plan that simply does not HAVE a five-hour window is healthy — the
-      // account shape is not a plugin failure, and reporting it as one sent
-      // the reader hunting for a bug in the mapping.
       status: quota.error === undefined ? 'ok' : 'fail',
       detail:
         quota.error ??
@@ -255,12 +219,7 @@ export async function runDoctor(): Promise<DoctorReport> {
     })
   }
 
-  // ---- 5. model discovery ----------------------------------------------
-  //
-  // The catalog is discovered from the client's own cache. This reports whether
-  // that worked or whether we are riding the static fallback — the difference
-  // between "new Doubao models show up by themselves" and "they silently don't,
-  // and nobody notices until a user asks where Pro went".
+  // ---- 6. model discovery ---------------------------------------------
   const cached = discoverAllCachedModels()
   const offered = liveModels()
   checks.push({
@@ -285,7 +244,7 @@ export async function runDoctor(): Promise<DoctorReport> {
 
 function renderText(report: DoctorReport): string {
   const mark: Record<CheckStatus, string> = { ok: '[ ok ]', fail: '[FAIL]', skip: '[skip]' }
-  const lines = [`dsh-doubao-connect doctor`, '']
+  const lines = ['dsh-doubao-connect doctor', '']
   for (const check of report.checks) {
     lines.push(`${mark[check.status]} ${check.name.padEnd(12)} ${check.detail}`)
   }
@@ -294,71 +253,32 @@ function renderText(report: DoctorReport): string {
   return lines.join('\n')
 }
 
-/** Error classifier surface, exported so a future UI can reuse it. */
 export { classifyDoubaoFailure, DoubaoUpstreamError }
 
-/**
- * `--verify` / `--resume` are the human half of the risk-control story.
- *
- * The plugin will not and cannot clear a slider CAPTCHA. What it CAN do is put
- * the official page in front of the user (the same dedicated profile the relay
- * drives, signed in) and, once that human has cleared the challenge, forget the
- * local cooldown that was started by the failed turn.
- */
-/** Where the relay switch lives; the module reads this same file per request. */
-function relayConfigPath(): string {
-  return join(homedir(), '.dsh', 'dsh-doubao-connect-browser-relay.json')
+export interface DoctorCliDeps {
+  openOfficialChat?: () => Promise<OpenOfficialChatResult>
+  clearRiskCircuit?: () => void
+  writeStdout?: (chunk: string) => void
+  writeStderr?: (chunk: string) => void
 }
 
-/** Merge the switch into the existing config so a port/timeout survives. */
-function writeRelayEnabled(enabled: boolean): void {
-  const path = relayConfigPath()
-  let existing: Record<string, unknown> = {}
-  try {
-    existing = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  } catch {
-    // First switch: start from an empty object.
-  }
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify({ ...existing, enabled }, null, 2) + '\n', 'utf8')
-}
+export async function runDoctorCli(argv: string[] = process.argv.slice(2), deps: DoctorCliDeps = {}): Promise<void> {
+  const writeStdout = deps.writeStdout ?? ((chunk: string) => { process.stdout.write(chunk) })
+  const writeStderr = deps.writeStderr ?? ((chunk: string) => { process.stderr.write(chunk) })
 
-async function runCli(): Promise<void> {
-  const relayFlag = process.argv.indexOf('--relay')
-  if (relayFlag !== -1) {
-    const mode = process.argv[relayFlag + 1]
-    if (mode !== 'on' && mode !== 'off') {
-      process.stdout.write('用法：dsh-doubao-connect-doctor --relay on|off\n')
-      process.exitCode = 2
-      return
-    }
-    writeRelayEnabled(mode === 'on')
-    if (mode === 'on' && !browserRelayAvailable()) {
-      process.stdout.write(
-        `已写入 ${relayConfigPath()}，但还没找到可用的浏览器配置。\n`
-        + '先运行 dsh-doubao-connect-doctor --verify 打开官方页面完成一次登录，之后对话才会走真实浏览器。\n',
-      )
-      return
-    }
-    process.stdout.write(mode === 'on'
-      ? '已开启：对话请求改由官方页面发出（任务模式与生图仍走插件自己的通道）。\n'
-      : '已关闭：对话请求回到插件直连通道。\n')
-    return
-  }
-  if (process.argv.includes('--fingerprint')) {
+  if (argv.includes('--fingerprint')) {
     const captured = await captureBrowserFingerprint({
-      onProgress: (line: string) => process.stdout.write(line + '\n'),
+      onProgress: (line: string) => writeStdout(line + '\n'),
     })
     if (!captured.ok || captured.fingerprint === undefined) {
-      process.stderr.write(`抓取失败：${captured.reason ?? '未知原因'}\n`)
+      writeStderr(`抓取失败：${captured.reason ?? '未知原因'}\n`)
       process.exitCode = 1
       return
     }
     const fingerprint = captured.fingerprint
     const path = writeBrowserFingerprint(fingerprint)
     const query = fingerprint.query
-    // Only non-secret identity is echoed; no cookie and no signature.
-    process.stdout.write(
+    writeStdout(
       `已写入 ${path}\n`
       + `UA: ${fingerprint.userAgent}\n`
       + `Referer: ${fingerprint.referer}\n`
@@ -368,29 +288,39 @@ async function runCli(): Promise<void> {
     )
     return
   }
-  if (process.argv.includes('--verify')) {
-    const url = await openOfficialChat()
-    process.stdout.write(
-      `已打开官方页面：${url}\n`
+
+  if (argv.includes('--verify')) {
+    const openChat = deps.openOfficialChat ?? (() => openOfficialChat())
+    const result = await openChat()
+    if (!result.ok) {
+      writeStderr(`打开官方页面失败：${result.reason ?? '未知原因'}\n`)
+      process.exitCode = 1
+      return
+    }
+    writeStdout(
+      `已打开官方页面：${result.url}\n`
       + '如果页面出现滑块/人机验证，请在这一个人工浏览器里完成它（插件不会绕过）。\n'
       + '验证完成后运行：dsh-doubao-connect-doctor --resume\n',
     )
     return
   }
-  if (process.argv.includes('--resume')) {
-    clearRiskCircuit()
-    process.stdout.write('已解除插件本地的风控冷却；下一次请求会真正发往豆包。\n')
+
+  if (argv.includes('--resume')) {
+    const clear = deps.clearRiskCircuit ?? clearRiskCircuit
+    clear()
+    writeStdout('已解除插件本地的风控冷却；下一次请求会真正发往豆包。\n')
     return
   }
-  const json = process.argv.includes('--json')
+
+  const json = argv.includes('--json')
   const report = await runDoctor()
-  process.stdout.write(json ? JSON.stringify(report, null, 2) + '\n' : renderText(report) + '\n')
+  writeStdout(json ? JSON.stringify(report, null, 2) + '\n' : renderText(report) + '\n')
   process.exitCode = report.ok ? 0 : 1
 }
 
 if (process.argv[1] && /cli-doctor\.(js|ts|mjs)$/.test(process.argv[1])) {
   process.stdout.setDefaultEncoding('utf8')
-  runCli().catch((error: unknown) => {
+  runDoctorCli().catch((error: unknown) => {
     process.stderr.write(`doctor crashed: ${(error as Error).message}\n`)
     process.exitCode = 2
   })

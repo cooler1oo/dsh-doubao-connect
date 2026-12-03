@@ -3,7 +3,7 @@
  * `dsh-doubao-connect` — thin alias that forwards to the smoke probe so both
  * the plugin bin name and the probe bin name behave identically.
  */
-import { main } from './cli-probe.ts'
+import { main } from './app/cli/cli-probe.ts'
 
 main().then(
   (code) => { process.exitCode = code },

@@ -1,52 +1,19 @@
 /**
- * Compatibility facade delegating to `src/domain/wire/` and `src/infra/upstream/`
- * (pending #19 cleanup). Automatic browser-relay fallback is removed per ADR-0003.
+ * Convenience single-account upstream facade backed by `AccountSession` and
+ * `UpstreamTransport`. Used by CLI tools, smoke scripts, and unit tests.
  *
- * @module dsh-doubao-connect/upstream
+ * @module dsh-doubao-connect/infra/upstream/default-client
  */
 import {
-  isTaskBookkeeping,
-  unsupportedLocalTaskResult,
-} from './domain/tools/index.ts'
-import {
-  ACCOUNT_ENDPOINT,
-  ACTION_BAR_BRIEF_LIST_ENDPOINT,
-  CHAT_ENDPOINT,
   CODE_RATE_LIMITED,
-  DEFAULT_BOT_ID,
-  DOUBAO_ERROR_HINTS,
   DoubaoUpstreamError,
-  QUOTA_ENDPOINT,
-  TOOL_LOCAL_ACK_ENDPOINT,
-  TOOL_LOCAL_COMPLETE_ENDPOINT,
-  TOOL_LOCAL_UPLOAD_ENDPOINT,
-  assembleReplyText,
   buildChatBody as domainBuildChatBody,
   buildGeneralTaskParam as domainBuildGeneralTaskParam,
-  classifyDoubaoFailure,
-  collectBlocks,
-  createBlockCollectState,
-  describeDoubaoFailure,
-  extractModel,
-  isContentModerationNotice,
-  isInvalidParamFailure,
-  isRetryableFailure,
-  isRiskChallengeFailure,
-  parseFrames,
   taskModeEnabled as domainTaskModeEnabled,
-  withImagePrefix,
-  type BlockCollectState,
   type ChatRequestOptions,
-  type DoubaoAttachment,
   type DoubaoChatResult,
-  type DoubaoContextWindowUsage,
-  type DoubaoErrorKind,
-  type DoubaoImage,
-  type DoubaoMessage,
-  type DoubaoUpstreamErrorMeta,
-  type DoubaoUpstreamTelemetry,
   type StreamCallbacks,
-} from './domain/wire/index.ts'
+} from '../../domain/wire/index.ts'
 import {
   AccountSession,
   RiskCircuitBlockedError,
@@ -55,58 +22,9 @@ import {
   readAccountFingerprint,
   type DoubaoCredentials,
   type WebFingerprint,
-} from './infra/account/index.ts'
-import {
-  UpstreamTransport,
-  applyTaskBookkeeping,
-  probeAccount,
-  resolveTaskEnvContext,
-  taskWorkspaceOf,
-} from './infra/upstream/index.ts'
-
-export {
-  ACCOUNT_ENDPOINT,
-  ACTION_BAR_BRIEF_LIST_ENDPOINT,
-  CHAT_ENDPOINT,
-  DEFAULT_BOT_ID,
-  DOUBAO_ERROR_HINTS,
-  DoubaoUpstreamError,
-  QUOTA_ENDPOINT,
-  TOOL_LOCAL_ACK_ENDPOINT,
-  TOOL_LOCAL_COMPLETE_ENDPOINT,
-  TOOL_LOCAL_UPLOAD_ENDPOINT,
-  applyTaskBookkeeping,
-  assembleReplyText,
-  classifyDoubaoFailure,
-  collectBlocks,
-  createBlockCollectState,
-  describeDoubaoFailure,
-  extractModel,
-  isContentModerationNotice,
-  isInvalidParamFailure,
-  isRetryableFailure,
-  isRiskChallengeFailure,
-  isTaskBookkeeping,
-  parseFrames,
-  probeAccount,
-  taskWorkspaceOf,
-  unsupportedLocalTaskResult,
-  withImagePrefix,
-  type BlockCollectState,
-  type ChatRequestOptions,
-  type DoubaoAttachment,
-  type DoubaoChatResult,
-  type DoubaoContextWindowUsage,
-  type DoubaoErrorKind,
-  type DoubaoImage,
-  type DoubaoMessage,
-  type DoubaoUpstreamErrorMeta,
-  type DoubaoUpstreamTelemetry,
-  type StreamCallbacks,
-}
-
-export const DOUBAO_VERSION = '2.31.4'
-export const RUNTIME_VERSION = '3.39.0'
+} from '../account/index.ts'
+import { resolveTaskEnvContext } from './task-env.ts'
+import { UpstreamTransport } from './upstream-transport.ts'
 
 export interface DoubaoBrowserFingerprint {
   userAgent?: string

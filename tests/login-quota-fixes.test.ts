@@ -10,10 +10,10 @@ import {
   loadBrowserCredentials,
   loadDoubaoCredentials,
   saveBrowserCredentials,
-} from '../src/doubao-auth.ts'
-import { browserCandidates } from '../src/doubao-auth-browser.ts'
-import { fetchQuota, invalidateQuotaCache } from '../src/doubao-quota.ts'
-import { applyRenewals, invalidateRenewals } from '../src/doubao-upstream.ts'
+} from '../src/infra/account/index.ts'
+import { browserCandidates } from '../src/infra/account/index.ts'
+import { fetchQuota, invalidateQuotaCache } from '../src/infra/quota/index.ts'
+import { applyRenewals, invalidateRenewals } from '../src/infra/upstream/index.ts'
 import { classifyQuotaView, type DoubaoQuotaView } from '../src/client/contract.ts'
 
 const sampleCreds = {

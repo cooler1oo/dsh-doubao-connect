@@ -1,20 +1,7 @@
 /**
  * Which `@earendil-works/pi-ai` copy this plugin actually resolves at runtime.
  *
- * pi-ai 1.x folds the system prompt and tools into `messages[0]` (a normalized
- * transcript), while the legacy 0.85 shape keeps `systemPrompt`/`tools` on
- * the envelope. Which copy resolves is decided by the host, so the adapter
- * gates on what THIS plugin resolves — not on a version number imported from
- * the host.
- *
- * Resolution uses `import.meta.resolve` and reads the manifest beside the
- * resolved entry: it never imports pi-ai, so the doctor CLI also works in a
- * market install where the module is supplied only by the DSH host. A failed
- * resolution defaults to `modern`, because every host that normalizes
- * contexts ships the modern generation and a native legacy context is an
- * identity under both gate branches.
- *
- * @module dsh-doubao-connect/pi-ai-runtime
+ * @module dsh-doubao-connect/app/adapter/pi-ai-runtime
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -25,13 +12,9 @@ export type PiAiGeneration = 'modern' | 'legacy'
 
 /** What {@link piAiRuntimeInfo} reports about the resolved pi-ai copy. */
 export interface PiAiRuntimeInfo {
-  /** `modern` (0.87+, including 1.x) or `legacy` (0.85 shape). */
   generation: PiAiGeneration
-  /** Version of the resolved copy, when the manifest could be read. */
   version: string | undefined
-  /** File the bare specifier resolved to. */
   resolvedFrom: string | undefined
-  /** Whether pi-ai resolves from the plugin's own path. */
   resolvedLocally: boolean
 }
 

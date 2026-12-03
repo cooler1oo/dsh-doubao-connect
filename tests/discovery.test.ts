@@ -8,7 +8,8 @@
  * reading the live cache — which belongs to another app and changes under us.
  */
 import { describe, expect, it } from 'vitest'
-import { parseCacheBuffer, TASK_MODE_PREFIX } from '../src/doubao-discovery.ts'
+import { parseCacheBuffer } from '../src/infra/discovery/index.ts'
+import { TASK_MODE_PREFIX } from '../src/domain/catalog/index.ts'
 
 /** LEB128, as V8 serialization writes it. */
 function varint(value: number): Buffer {

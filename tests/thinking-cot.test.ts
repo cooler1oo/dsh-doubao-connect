@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { createDoubaoShim, requestOptions } from '../src/doubao-shim.ts'
-import {
-  buildChatBody,
-  collectBlocks,
-  createBlockCollectState,
-  streamChat,
-} from '../src/doubao-upstream.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
+import { buildChatBody, streamChat } from '../src/infra/upstream/index.ts'
+import { collectBlocks, createBlockCollectState } from '../src/domain/wire/index.ts'
 
 // These protocol tests use fixture credentials and must never probe this
 // machine's Doubao processes, drives, or Chromium profile.

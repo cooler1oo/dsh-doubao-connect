@@ -1,6 +1,7 @@
 // 探测 /alice/user/config/pull：能否拿到 menuConfV2（模型清单的权威来源）。
 // 配置端点不消耗推理额度。
-import { loadDoubaoCredentials, buildHeaders, buildQueryUrl } from '../lib/index.js'
+import { loadDoubaoCredentials } from '../src/infra/account/index.ts'
+import { buildHeaders, buildQueryUrl } from '../src/infra/upstream/index.ts'
 
 const CONFIG_ENDPOINT = 'https://www.doubao.com/alice/user/config/pull'
 const creds = loadDoubaoCredentials()

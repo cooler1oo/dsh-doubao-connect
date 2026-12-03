@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { DOUBAO_PROVIDER } from '../src/doubao-catalog.ts'
-import { createDoubaoAdapter } from '../src/doubao-adapter.ts'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
-import { DoubaoStatsTracker } from '../src/doubao-stats.ts'
-import { TOOL_FENCE_LANGUAGE } from '../src/doubao-tools.ts'
+import { DOUBAO_PROVIDER } from '../src/domain/catalog/index.ts'
+import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { createDoubaoShim, type DoubaoShim } from '../src/app/shim/index.ts'
+import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
+import { TOOL_FENCE_LANGUAGE } from '../src/domain/tools/index.ts'
 
 
 // These protocol tests use fixture credentials and must never probe this

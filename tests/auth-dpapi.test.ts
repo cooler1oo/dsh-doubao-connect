@@ -12,7 +12,6 @@ import { describe, expect, it } from 'vitest'
 const dpapiSource = readFileSync(new URL('../src/infra/account/dpapi.ts', import.meta.url), 'utf8')
 const credsSource = readFileSync(new URL('../src/infra/account/credentials.ts', import.meta.url), 'utf8')
 const profileSource = readFileSync(new URL('../src/infra/account/profile.ts', import.meta.url), 'utf8')
-const legacyAuthSource = readFileSync(new URL('../src/doubao-auth.ts', import.meta.url), 'utf8')
 
 describe('DPAPI helper process', () => {
   it('never passes the payload through the environment', () => {
@@ -44,7 +43,7 @@ describe('DPAPI helper process', () => {
 
 describe('the client-cookie path stays removed', () => {
   it('has no client-jar decryption left', () => {
-    for (const src of [dpapiSource, credsSource, legacyAuthSource]) {
+    for (const src of [dpapiSource, credsSource]) {
       expect(src).not.toContain('decryptFromProfile')
       expect(src).not.toContain('decodeCookiePlaintext')
       expect(src).not.toContain('decryptCookieValue')
@@ -63,7 +62,8 @@ describe('the client-cookie path stays removed', () => {
     expect(credsSource).toContain('还没有浏览器登录态')
   })
 
-  it('still re-exports profile discovery for legacy callers', () => {
-    expect(legacyAuthSource).toContain('findDoubaoUserDataDir')
+  it('exports profile discovery from src/infra/account/index.ts', () => {
+    const accountIndex = readFileSync(new URL('../src/infra/account/index.ts', import.meta.url), 'utf8')
+    expect(accountIndex).toContain('findDoubaoUserDataDir')
   })
 })

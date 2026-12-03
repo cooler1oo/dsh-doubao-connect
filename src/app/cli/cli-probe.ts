@@ -6,27 +6,19 @@
  * closed, then reports the reply together with both quota windows.
  *
  *   node lib/cli-probe.js --prompt "hi" --json
- *
- * This sends exactly one inference request. It never retries: a risk-control
- * challenge is reported, not worked around, because retrying an automated call
- * against a slider CAPTCHA makes the challenge stricter.
- *
- * Credentials are read into memory only and are never printed.
  */
-import { loadDoubaoCredentials } from './doubao-auth.ts'
-import { streamChat, probeAccount, DoubaoUpstreamError } from './doubao-upstream.ts'
-import { fetchQuota, findWindow, millisUntilReset, formatDuration } from './doubao-quota.ts'
-import { DOUBAO_MODELS, findDoubaoModel, findReasoningLevel } from './doubao-catalog.ts'
+import { DOUBAO_MODELS, findDoubaoModel, findReasoningLevel } from '../../domain/catalog/index.ts'
+import { DoubaoUpstreamError } from '../../domain/wire/index.ts'
+import { loadDoubaoCredentials } from '../../infra/account/index.ts'
+import { fetchQuota, findWindow, formatDuration, millisUntilReset } from '../../infra/quota/index.ts'
+import { probeAccount, streamChat } from '../../infra/upstream/index.ts'
 
 interface Options {
   prompt: string
   json: boolean
-  /** Legacy flag kept so older invocations still parse; superseded by --thinking. */
   deepThink: boolean
   timeoutMs: number
-  /** `model_item_key` to request; undefined keeps the app default (自动). */
   modelKey?: string | undefined
-  /** Reasoning level id. */
   reasoningLevel?: string | undefined
 }
 
@@ -37,7 +29,6 @@ function parseArgs(argv: string[]): Options {
     if (arg === '--prompt' || arg === '-p') options.prompt = argv[++i] ?? options.prompt
     else if (arg === '--json') options.json = true
     else if (arg === '--deep-think') options.deepThink = true
-    // --model takes a real model_item_key (seed-lite-7b, 5, 3 or 9).
     else if (arg === '--model' || arg === '-m') options.modelKey = argv[++i] ?? options.modelKey
     else if (arg === '--thinking' || arg === '-t') {
       const value = argv[++i]
@@ -66,7 +57,9 @@ function fmt(value: unknown): string {
 
 async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2))
-  const out = options.json ? (v: unknown) => process.stdout.write(JSON.stringify(v, null, 2) + '\n') : (v: unknown) => process.stdout.write(fmt(v) + '\n')
+  const out = options.json
+    ? (v: unknown) => process.stdout.write(JSON.stringify(v, null, 2) + '\n')
+    : (v: unknown) => process.stdout.write(fmt(v) + '\n')
 
   const credentials = loadDoubaoCredentials()
   if (!credentials.ok) {
@@ -75,10 +68,6 @@ async function main(): Promise<number> {
       : `FAIL credentials: ${credentials.reason}`)
     return 2
   }
-  // Only counts and names are ever surfaced — never values. The source is the
-  // sealed browser session, so there is no profile path to report: printing one
-  // here used to imply the cookies came from the desktop app and sent anyone
-  // debugging this down the wrong path.
   out(options.json
     ? { event: 'credentials', ok: true, cookieCount: credentials.pairs.size, source: 'browser' }
     : `credentials: ${credentials.pairs.size} cookies in the sealed browser session`)
@@ -169,16 +158,12 @@ async function main(): Promise<number> {
         model_name: requestedModel.name,
         reasoning_effort: requestedLevel.level,
         reasoning_level: requestedLevel.id,
-        // Only 高 was observed on a real request; the others are the documented
-        // 10000+level shape and are NOT confirmed.
         reasoning_verified: requestedLevel.verified,
       }
     : `requesting: model=${requestedModel.id} (${requestedModel.name})  thinking=${requestedLevel.name}${requestedLevel.verified ? '' : ' [unverified]'}`)
 
   try {
     const result = await streamChat(options.prompt, {
-      // Spread rather than assign: with exactOptionalPropertyTypes an explicit
-      // `undefined` is not the same as omitting the key.
       ...options.modelKey === undefined ? {} : { modelKey: options.modelKey },
       ...options.reasoningLevel === undefined
         ? {}
@@ -198,8 +183,6 @@ async function main(): Promise<number> {
           ok: true,
           prompt: options.prompt,
           requested_model: requestedModel.id,
-          // What the server says answered — an opaque internal tag, NOT the
-          // model_item_key we asked for.
           reported_model_tag: result.model ?? null,
           reasoning_effort: requestedLevel.level,
           thinking: result.thinking,
@@ -234,12 +217,8 @@ async function main(): Promise<number> {
 
 export { main }
 
-// Windows consoles default to a legacy code page; force UTF-8 so CJK plan
-// names and emoji in replies are not mangled.
 process.stdout.setDefaultEncoding('utf8')
 
-// Only self-execute when this module is the process entrypoint, so the plugin
-// bin can import `main` without running a probe as a side effect.
 if (process.argv[1] && /cli-probe\.(js|ts|mjs)$/.test(process.argv[1])) {
   main().then(
     (code) => { process.exitCode = code },

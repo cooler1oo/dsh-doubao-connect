@@ -11,12 +11,12 @@
  */
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/doubao-catalog.ts'
-import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/doubao-auth.ts'
-import { toPiModel } from '../src/doubao-adapter.ts'
-import { DOUBAO_MODELS } from '../src/doubao-catalog.ts'
-import { createDoubaoShim, type DoubaoShim } from '../src/doubao-shim.ts'
-import { signImageX } from '../src/doubao-upload.ts'
+import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/domain/catalog/index.ts'
+import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
+import { toPiModel } from '../src/app/adapter/index.ts'
+import { DOUBAO_MODELS } from '../src/domain/catalog/index.ts'
+import { createDoubaoShim, type DoubaoShim } from '../src/app/shim/index.ts'
+import { signImageX } from '../src/infra/upload/index.ts'
 
 vi.mock('../src/doubao-profile.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/doubao-profile.ts')>()

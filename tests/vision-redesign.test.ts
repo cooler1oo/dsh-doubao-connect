@@ -535,7 +535,7 @@ import { SingleAccountSessionProvider } from '../src/infra/account/index.ts'
 import { UpstreamTransport } from '../src/infra/upstream/index.ts'
 import { TurnExecutor } from '../src/app/turn/index.ts'
 import { MAX_BODY_BYTES } from '../src/app/shim/index.ts'
-import { REQUEST_IMAGE_BUDGETS } from '../src/doubao-adapter.ts'
+import { REQUEST_IMAGE_BUDGETS } from '../src/app/adapter/index.ts'
 
 describe('TurnExecutor vision integration, 64 MiB shim cap & 7 REQUEST_IMAGE_BUDGETS (Spec §3)', () => {
   let tmpDir = ''

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { doubaoCatalogEntries, enabledModelsOf, type DoubaoModelInfo } from '../src/doubao-catalog.ts'
+import { doubaoCatalogEntries, enabledModelsOf, type DoubaoModelInfo } from '../src/domain/catalog/index.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 /** The static catalog's ids, plus one model the client discovered after release. */
