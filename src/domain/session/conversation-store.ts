@@ -1,0 +1,193 @@
+/**
+ * Conversation continuity with `(accountId, epoch)` affinity isolation and
+ * title-purpose isolation (ADR-0001, Spec §2.1 & §4.1).
+ *
+ * Pure domain logic — zero Node I/O.
+ *
+ * @module dsh-doubao-connect/domain/session/conversation-store
+ */
+import { sha256Hex } from './sha256.ts'
+
+/** Minimal inbound message shape. */
+export interface InboundMessage {
+  role?: string
+  content?: unknown
+}
+
+/** Account + epoch affinity scope preventing cross-account/cross-epoch leakage. */
+export interface SessionAffinity {
+  readonly accountId: string
+  readonly epoch: number
+}
+
+/** What we remember about one Doubao conversation. */
+export interface SessionState {
+  /** `conversation_id` the server assigned on the last turn. */
+  conversationId: string
+  /** How many inbound messages that turn had. */
+  messageCount: number
+  /** Epoch ms of the last use, for TTL. */
+  at: number
+  /** Owning account id when scoped by affinity. */
+  accountId?: string
+  /** Owning session epoch when scoped by affinity. */
+  epoch?: number
+}
+
+/** A conversation nobody has touched for 7 days is dropped. */
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Hard cap so a long-lived host cannot grow this map without bound. */
+export const SESSION_MAX_ENTRIES = 256
+
+/** Private header carrying the Harness session id from the adapter to the shim. */
+export const SESSION_HEADER = 'x-dsh-doubao-session'
+
+/** Private header carrying WHY the host issues this call (pi-ai's `purpose`). */
+export const PURPOSE_HEADER = 'x-dsh-doubao-purpose'
+
+/** The host's automatically generated session title; must never share the main thread. */
+export const TITLE_PURPOSE = 'session-title'
+
+function hashKey(seed: string): string {
+  return sha256Hex(seed).slice(0, 32)
+}
+
+function scopedKey(key: string, affinity?: SessionAffinity): string {
+  if (affinity === undefined) return key
+  return `${affinity.accountId}\u0000${affinity.epoch}\u0000${key}`
+}
+
+/**
+ * Stable key for one conversation.
+ *
+ * When the host names the session, that id IS the conversation. Without an id,
+ * fall back to the opening `user` message (ignoring the shared system prompt).
+ */
+export function sessionKeyOf(
+  messages: readonly InboundMessage[] | undefined,
+  hostSessionId?: string,
+): string | undefined {
+  if (hostSessionId !== undefined && hostSessionId !== '') {
+    return hashKey(`session\u0000${hostSessionId}`)
+  }
+  if (!Array.isArray(messages) || messages.length === 0) return undefined
+  const opening = messages.find((message) => message?.role === 'user') ?? messages[0]
+  const text = typeof opening?.content === 'string'
+    ? opening.content
+    : JSON.stringify(opening?.content ?? '')
+  if (!text) return undefined
+  return hashKey(`${opening?.role ?? 'user'}\u0000${text}`)
+}
+
+/**
+ * Resolve the conversation key while enforcing title-generation isolation.
+ *
+ * `TITLE_PURPOSE` reuses the main session id on the host; returning `undefined`
+ * forces title generation to run as a standalone turn that is never remembered.
+ */
+export function resolveSessionKey(
+  messages: readonly InboundMessage[] | undefined,
+  hostSessionId?: string,
+  purpose?: string,
+): string | undefined {
+  if (purpose === TITLE_PURPOSE) return undefined
+  return sessionKeyOf(messages, hostSessionId)
+}
+
+/**
+ * Whether this request continues the remembered conversation.
+ *
+ * Requires a stored conversation id AND a strictly longer transcript.
+ */
+export function isContinuation(
+  messages: readonly InboundMessage[] | undefined,
+  state: SessionState | undefined,
+): state is SessionState {
+  if (state === undefined) return false
+  if (!Array.isArray(messages)) return false
+  return messages.length > state.messageCount
+}
+
+/**
+ * The messages a continuation must actually send.
+ */
+export function continuationDelta<T extends InboundMessage>(
+  messages: readonly T[],
+  state: SessionState,
+): T[] {
+  const from = Math.min(Math.max(state.messageCount, 0), messages.length)
+  return messages.slice(from)
+}
+
+/** Bounded, LRU-evicted, TTL'd store of conversation ids with `(accountId, epoch)` affinity. */
+export class ConversationStore {
+  private readonly entries = new Map<string, SessionState>()
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+
+  constructor(
+    ttlMs: number = SESSION_TTL_MS,
+    maxEntries: number = SESSION_MAX_ENTRIES,
+  ) {
+    this.ttlMs = ttlMs
+    this.maxEntries = maxEntries
+  }
+
+  get(
+    key: string | undefined,
+    now = Date.now(),
+    affinity?: SessionAffinity,
+  ): SessionState | undefined {
+    if (key === undefined) return undefined
+    const mapKey = scopedKey(key, affinity)
+    const state = this.entries.get(mapKey)
+    if (state === undefined) return undefined
+    if (now - state.at > this.ttlMs) {
+      this.entries.delete(mapKey)
+      return undefined
+    }
+    return state
+  }
+
+  remember(
+    key: string | undefined,
+    conversationId: string,
+    messageCount: number,
+    now = Date.now(),
+    affinity?: SessionAffinity,
+  ): void {
+    if (key === undefined || conversationId === '') return
+    const mapKey = scopedKey(key, affinity)
+    // Re-insert so Map order stays least-recently-used first.
+    this.entries.delete(mapKey)
+    this.entries.set(mapKey, {
+      conversationId,
+      messageCount,
+      at: now,
+      ...(affinity === undefined ? {} : { accountId: affinity.accountId, epoch: affinity.epoch }),
+    })
+    if (this.entries.size <= this.maxEntries) return
+    for (const oldest of this.entries.keys()) {
+      this.entries.delete(oldest)
+      if (this.entries.size <= this.maxEntries) break
+    }
+  }
+
+  forget(key: string | undefined, affinity?: SessionAffinity): void {
+    if (key !== undefined) this.entries.delete(scopedKey(key, affinity))
+  }
+
+  /** Drop all entries belonging to `accountId` (optionally restricted to one `epoch`). */
+  invalidateAffinity(accountId: string, epoch?: number): void {
+    for (const [mapKey, state] of this.entries) {
+      if (state.accountId !== accountId) continue
+      if (epoch !== undefined && state.epoch !== epoch) continue
+      this.entries.delete(mapKey)
+    }
+  }
+
+  get size(): number {
+    return this.entries.size
+  }
+}

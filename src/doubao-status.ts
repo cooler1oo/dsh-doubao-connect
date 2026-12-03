@@ -13,7 +13,8 @@
  * @module dsh-doubao-connect/status
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { fetchQuota, findWindow, millisUntilReset, invalidateQuotaCache, type QuotaWindow } from './doubao-quota.ts'
+import { fetchQuota, invalidateQuotaCache, projectQuotaView } from './infra/quota/index.ts'
+import { guardLoopbackStatusRequest } from './app/shim/index.ts'
 import {
   describeProfileLocation,
   invalidateCredentialCache,
@@ -45,77 +46,10 @@ export { DOUBAO_CATALOG_PATH }
 /** Route serving live runtime session & token usage statistics. */
 export { DOUBAO_STATS_PATH }
 
-/** Hostnames an inbound browser request may come from. */
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-
-/**
- * A browser-sent Origin must be loopback. A page on an attacker origin that
- * can reach the Harness server must not be able to read the user's quota.
- */
-function loopbackOrigin(req: IncomingMessage): boolean {
-  const origin = req.headers.origin
-  // Absent Origin is the NORMAL case for this card: it fetches its own host
-  // same-origin, and a same-origin request carries no Origin header. Trusting
-  // that absence is why the other two checks below exist — a remote page can
-  // open a same-origin-looking request only if the Host lies (DNS rebinding),
-  // and a browser always labels that attempt cross-site.
-  if (origin === undefined || origin.trim() === '') return true
-  try {
-    const { hostname } = new URL(origin)
-    return LOOPBACK_HOSTS.has(hostname) || hostname === '::1'
-  } catch {
-    return false
-  }
-}
-
-/**
- * Header every write must carry.
- *
- * Not a secret — a marker whose only job is to make the request non-simple.
- * A cross-origin page cannot attach a custom header without a CORS preflight,
- * and these routes never approve one, so a hostile tab can no longer flip
- * the model switches or start a sign-in window even though it can reach the port.
- */
 export const WRITE_HEADER = DOUBAO_WRITE_HEADER
 
-/** Host header must be loopback: a rebound name still sends its own Host. */
-function loopbackHostHeader(req: IncomingMessage): boolean {
-  const host = req.headers.host
-  if (host === undefined || host.trim() === '') return false
-  try {
-    const { hostname } = new URL(`http://${host}`)
-    return LOOPBACK_HOSTS.has(hostname) || hostname === '::1'
-  } catch {
-    return false
-  }
-}
-
-/**
- * One gate for all four routes.
- *
- * Order matters: cheap header checks first, so a rejected request never reaches
- * the filesystem or the credential store.
- */
 function guard(req: IncomingMessage, res: ServerResponse, options: { write?: boolean } = {}): boolean {
-  if (!loopbackHostHeader(req)) {
-    json(res, 403, { error: 'host-not-loopback' })
-    return false
-  }
-  // Set by every current browser; absent for curl and for the CLI doctor, which
-  // are on this machine by construction.
-  if (req.headers['sec-fetch-site'] === 'cross-site') {
-    json(res, 403, { error: 'origin-not-trusted' })
-    return false
-  }
-  if (!loopbackOrigin(req)) {
-    json(res, 403, { error: 'origin-not-trusted' })
-    return false
-  }
-  if (options.write === true && req.headers[WRITE_HEADER] === undefined) {
-    json(res, 403, { error: 'missing-write-header' })
-    return false
-  }
-  return true
+  return guardLoopbackStatusRequest(req, res, options)
 }
 
 function json(res: ServerResponse, status: number, payload: unknown): void {
@@ -197,41 +131,6 @@ export interface DoubaoQuotaView {
  * An allow-list on purpose: every field here is a number or a plan name chosen
  * by this function, never a passthrough of the upstream payload.
  */
-/** Map one window into the card's shape; `undefined` means "not reported". */
-function viewOf(window: QuotaWindow | undefined): QuotaWindowView | null {
-  if (window === undefined) return null
-  const unknown = window.resetUnknown === true
-  return {
-    usedPercent: window.usedPercent,
-    remainingPercent: window.remainingPercent,
-    resetsAt: unknown ? null : window.resetsAt,
-    resetsInMs: unknown ? null : millisUntilReset(window),
-    label: window.label ?? null,
-    startsOnUse: window.startsOnUse === true,
-    usedAmount: window.usedAmount ?? null,
-    totalAmount: window.totalAmount ?? null,
-  }
-}
-
-/**
- * Sum what is left across every window that reports BOTH amounts.
- *
- * Windows are disjoint entitlements (a package balance and a bonus
- * balance), so the ceiling is their sum. A window that reports only a
- * percentage contributes nothing rather than a guess: a made-up number
- * next to real credits is worse than a partial total.
- */
-function remainingTotal(quota: { windows: QuotaWindow[] }): number | null {
-  let total = 0
-  let saw = false
-  for (const window of quota.windows) {
-    if (window.usedAmount === undefined || window.totalAmount === undefined) continue
-    total += Math.max(0, window.totalAmount - window.usedAmount)
-    saw = true
-  }
-  return saw ? total : null
-}
-
 const PROFILE_LOCATION_TTL_MS = 5 * 60 * 1000
 let cachedProfile: { at: number; value: string } | undefined
 
@@ -247,26 +146,7 @@ function cachedProfileLocation(): string {
 
 export async function doubaoQuotaView(options: { force?: boolean } = {}): Promise<DoubaoQuotaView> {
   const quota = await fetchQuota(options.force === true ? { force: true } : {})
-  const fiveHour = findWindow(quota, 'five_hour')
-  const weekly = findWindow(quota, 'weekly')
-  return {
-    ok: quota.error === undefined,
-    profile: cachedProfileLocation(),
-    plan: quota.plan ?? null,
-    exhausted: quota.exhausted,
-    windows: {
-      package: viewOf(findWindow(quota, 'package')),
-      fiveHour: viewOf(fiveHour),
-      weekly: viewOf(weekly),
-      incentive: quota.windows
-        .filter((window) => window.type === 'incentive')
-        .map((window) => viewOf(window))
-        .filter((window): window is QuotaWindowView => window !== null),
-    },
-    available: remainingTotal(quota),
-    fetchedAt: quota.fetchedAt,
-    error: quota.error ?? null,
-  }
+  return projectQuotaView(quota, cachedProfileLocation())
 }
 
 /** Minimal shape of the `webServer` service this route needs. */
