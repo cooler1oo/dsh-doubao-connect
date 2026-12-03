@@ -131,7 +131,7 @@ describe('a title-generation request is isolated from the main conversation', ()
     const { adapter } = createDoubaoAdapter({ shim })
 
     const drive = async (
-      messages: Array<{ role: string; content: Array<{ type: 'text'; text: string }> }>,
+      messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>,
       purpose?: string,
     ) => {
       for await (const _chunk of adapter.stream({
@@ -172,7 +172,7 @@ describe('the adapter forwards the host session id to the shim', () => {
     await shim.baseUrl()
     const { adapter } = createDoubaoAdapter({ shim })
 
-    const drive = async (messages: Array<{ role: string; content: Array<{ type: 'text'; text: string }> }>) => {
+    const drive = async (messages: Array<{ role: 'user'; content: Array<{ type: 'text'; text: string }> }>) => {
       for await (const _chunk of adapter.stream({
         provider: DOUBAO_PROVIDER,
         model: '3',
