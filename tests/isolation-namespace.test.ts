@@ -34,13 +34,13 @@ describe('dsh-doubao-connect isolation namespace', () => {
     expect(relay).toContain("'.dsh', 'dsh-doubao-connect-relay-debug.log'")
     expect(relay).not.toContain("'doubao-relay-debug.log'")
     // Protocol fields and client data paths must stay exactly as they were.
-    const upstream = source('src/doubao-upstream.ts')
+    const requestBody = source('src/domain/wire/request-body.ts')
     for (const field of ['need_deep_think', 'model_item_key', 'reasoning_effort', 'mode_id']) {
-      expect(upstream).toContain(field)
+      expect(requestBody).toContain(field)
     }
     expect(source('src/infra/discovery/model-discovery.ts')).toContain('Default/Preferences')
     expect(source('src/doubao-profile.ts')).toContain("'Default', 'Network', 'Cookies'")
-    expect(source('src/doubao-shim.ts')).toContain('/v1/chat/completions')
+    expect(source('src/app/shim/loopback-shim.ts')).toContain('/v1/chat/completions')
   })
 
   it('uses the new id for the package, Cordis entry, and provider', () => {
@@ -69,18 +69,18 @@ describe('dsh-doubao-connect isolation namespace', () => {
     expect(PROFILE_ENV).toBe('DSH_DOUBAO_CONNECT_PROFILE')
     const auth = source('src/doubao-auth.ts')
     expect(auth).toContain('dsh-doubao-connect-credentials-browser.dpapi')
-    const upstream = source('src/doubao-upstream.ts')
-    expect(upstream).toContain('dsh-doubao-connect-risk-circuit.json')
-    expect(upstream).toContain('DSH_DOUBAO_CONNECT_RISK_STATE_PATH')
+    const riskCircuit = source('src/infra/account/risk-circuit.ts')
+    expect(riskCircuit).toContain('dsh-doubao-connect-risk-circuit')
+    expect(riskCircuit).toContain('DSH_DOUBAO_CONNECT_RISK_STATE_PATH')
   })
 
   it('keeps Doubao protocol fields and upstream endpoint unchanged', () => {
-    const upstream = source('src/doubao-upstream.ts')
+    const requestBody = source('src/domain/wire/request-body.ts')
     for (const field of ['need_deep_think', 'model_item_key', 'reasoning_effort', 'mode_id']) {
-      expect(upstream).toContain(field)
+      expect(requestBody).toContain(field)
     }
-    expect(upstream).toContain('https://www.doubao.com/chat/completion')
-    expect(source('src/doubao-shim.ts')).toContain('/v1/chat/completions')
+    expect(source('src/domain/wire/types.ts')).toContain('https://www.doubao.com/chat/completion')
+    expect(source('src/app/shim/loopback-shim.ts')).toContain('/v1/chat/completions')
     expect(source('src/infra/discovery/model-discovery.ts')).toContain('Default/Preferences')
   })
 })
