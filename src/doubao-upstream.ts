@@ -371,7 +371,7 @@ export interface ChatRequestOptions {
    * Defaults to 高 (5), the level the desktop app itself starts on. All three
    * values were read off the running client — see {@link DOUBAO_REASONING_LEVELS}.
    */
-  reasoningLevel?: 'low' | 'mid' | 'high' | 'xhigh' | 'max'
+  reasoningLevel?: 'low' | 'mid' | 'high' | 'xhigh' | 'max' | (string & {})
   /**
    * `option.agent_mode` / `ext.agent_mode`.
    *

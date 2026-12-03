@@ -42,6 +42,7 @@ import { ENABLED_MODEL_IDS_FIELD, effectiveIds, profileDirOf, toolEmulationOf } 
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
 import { liveModels, invalidateDiscovery, discoverAllCachedModels, refreshDiscovery } from './doubao-discovery.ts'
 import type { DoubaoSettings } from './doubao-config.ts'
+import type { DoubaoSharedSettings } from './shared/index.ts'
 
 export const PLUGIN_ID = 'dsh-doubao-connect'
 export const PLUGIN_NAME = 'DSH Connect Doubao'
@@ -241,7 +242,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
    * Loader value would resurrect the silent-revert bug for any user who ever
    * saved a switch.
    */
-  let current: DoubaoSettings = withStoredSettings(config)
+  let current: DoubaoSharedSettings = withStoredSettings(config)
 
   // Point credential discovery at the user's choice before ANY caller runs.
   // `apply` is the only place that sees the stored settings this early, and the
@@ -433,7 +434,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
     // Re-filter the picker whenever the user saves a different selection.
     // Cordis hands `apply` a fresh config on every settings write, and this
     // event is how the host announces a write it accepted elsewhere.
-    const onSettingsChanged = (next?: DoubaoSettings): void => {
+    const onSettingsChanged = (next?: DoubaoSharedSettings): void => {
       // Cordis updates the config value the host re-reads; `current` tracks it
       // so the discovery closure below sees the new selection.
       if (next !== undefined) current = next
@@ -471,7 +472,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
             // the host's own change event is not guaranteed on every line, and a
             // save that only lands on disk would otherwise take effect at restart.
             onApplied: (field: string, value: unknown) => {
-              const next: DoubaoSettings = { ...current }
+              const next: DoubaoSharedSettings = { ...current }
               if (field === 'enabledModelIds' && Array.isArray(value)) {
                 next.enabledModelIds = value.filter((id): id is string => typeof id === 'string')
               } else if (field === 'toolEmulation' && typeof value === 'boolean') {

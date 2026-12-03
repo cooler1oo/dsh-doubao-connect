@@ -57,8 +57,8 @@ import {
   DOUBAO_IMAGE_MODEL_ID,
   DOUBAO_MODELS,
   findDoubaoModel,
-  isTaskModel,
-  SKILL_CARRIER_MODEL_ID,
+  resolveModelRequest,
+  type DoubaoReasoningLevelId,
   type DoubaoSkillName,
 } from './doubao-catalog.ts'
 import { liveModels } from './doubao-discovery.ts'
@@ -226,31 +226,6 @@ interface InboundChatRequest {
 }
 
 /**
- * Translate the adapter's thinking-level spelling into a Doubao level id.
- *
- * The adapter already speaks catalog ids, and those are the same five the client
- * menu offers (低 / 中 / 高 / 极高 / 最高), so this is mostly a passthrough — but
- * pi-ai's own spellings can still arrive from a hand-written request, and those
- * collapse onto the nearest Doubao rung: `minimal` means 低, `medium` means 中.
- * An unrecognised or absent value leaves the default in place.
- */
-function toDoubaoLevel(
-  spelling: string | null | undefined,
-): 'low' | 'mid' | 'high' | 'xhigh' | 'max' | undefined {
-  switch (spelling) {
-    case 'minimal':
-    case 'low':    return 'low'
-    case 'medium': return 'mid'
-    case 'high':   return 'high'
-    // Declared by the client menu for DeepSeek / Kimi / 2.1 Max. They used to be
-    // clamped to 高 here, which made the top two rungs of those models unreachable.
-    case 'xhigh':  return 'xhigh'
-    case 'max':    return 'max'
-    default:       return undefined
-  }
-}
-
-/**
  * Name the model a request ASKED for, in words a user can read.
  *
  * Doubao's `model_item_key` values are opaque (`0`, `3`, `5`, `seed-lite-7b`),
@@ -294,62 +269,19 @@ export function requestOptions(
   },
 ): {
   modelKey?: string
-  reasoningLevel?: 'low' | 'mid' | 'high' | 'xhigh' | 'max'
+  reasoningLevel?: DoubaoReasoningLevelId
   skill?: DoubaoSkillName
   deepThink?: boolean
   taskMode?: boolean
 } {
-  const level = toDoubaoLevel(parsed.reasoning_effort)
-  /**
-   * The 深度思考 switch, ON by default.
-   *
-   * The level the picker sends only reaches the wire as `reasoning_effort`
-   * (3/4/5), and the server ignores it for thinking unless this switch is also
-   * open: measured 2026-11-07, the same model answered with `thinking: false`
-   * while effort was already 5, because every turn went out as an ordinary one
-   * with `need_deep_think: 0`. Without this the picker's 低/中/高 is a control
-   * that changes nothing — which is exactly what it looked like.
-   *
-   * `DSH_DOUBAO_CONNECT_DEEP_THINK=0` turns it back off, for the one case worth
-   * debugging that way: a thinking turn whose first token arrives much later.
-   *
-   * 「工作任务」 models are deliberately left UNSET rather than sent `true`:
-   * their captured shape is `need_deep_think: 10001`, and `buildChatBody` only
-   * emits it while `deepThink` is `undefined`. Passing a boolean here would
-   * silently downgrade every task turn to the chat shape.
-   */
-  // 「豆包 生图」 is a DSH-side alias, not a Doubao model_item_key: Doubao has no
-  // model by that name. Selecting it runs an ordinary chat turn under the
-  // imageGen skill, which is what makes the reply carry a creation block. The
-  // carrier model is the app's own default, with deepThink forced off so
-  // Seedream draws immediately instead of reasoning or answering in text.
-  if (isImageModel(parsed.model)) {
-    return {
-      modelKey: SKILL_CARRIER_MODEL_ID,
-      skill: 'imageGen',
-      deepThink: false,
-    }
-  }
-  // A model the client menu discovered but this release's static catalog does not
-  // name is still a real key, and its mode comes with it: the third-party models
-  // are filed under 工作任务 (mode_id "3") with no 「工作任务」 prefix to spot them.
-  const discovered = liveModels().find((model) => model.id === parsed.model)
-  const taskModel = isTaskModel(parsed.model) || discovered?.taskMode === true
-  const think = taskModel
-    ? {}
-    : {
-        deepThink: parsed.reasoning_effort === 'off'
-          ? false
-          : process.env.DSH_DOUBAO_CONNECT_DEEP_THINK !== '0',
-      }
-  return {
-    ...think,
-    ...parsed.model === undefined ? {} : { modelKey: parsed.model },
-    ...level === undefined ? {} : { reasoningLevel: level },
-    // Explicit, so a discovered task model keeps 工作任务 shape (conversation_mode 2,
-    // mode_id 3, 256k token limit) instead of silently becoming an ordinary chat.
-    ...taskModel ? { taskMode: true } : {},
-  }
+  return resolveModelRequest(
+    {
+      model: parsed.model,
+      reasoningEffort: parsed.reasoning_effort,
+      deepThinkEnv: process.env.DSH_DOUBAO_CONNECT_DEEP_THINK,
+    },
+    liveModels(),
+  )
 }
 
 /**

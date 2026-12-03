@@ -38,7 +38,7 @@ describe('dsh-doubao-connect isolation namespace', () => {
     for (const field of ['need_deep_think', 'model_item_key', 'reasoning_effort', 'mode_id']) {
       expect(upstream).toContain(field)
     }
-    expect(source('src/doubao-discovery.ts')).toContain('Default/Preferences')
+    expect(source('src/infra/discovery/model-discovery.ts')).toContain('Default/Preferences')
     expect(source('src/doubao-profile.ts')).toContain("'Default', 'Network', 'Cookies'")
     expect(source('src/doubao-shim.ts')).toContain('/v1/chat/completions')
   })
@@ -81,6 +81,6 @@ describe('dsh-doubao-connect isolation namespace', () => {
     }
     expect(upstream).toContain('https://www.doubao.com/chat/completion')
     expect(source('src/doubao-shim.ts')).toContain('/v1/chat/completions')
-    expect(source('src/doubao-discovery.ts')).toContain('Default/Preferences')
+    expect(source('src/infra/discovery/model-discovery.ts')).toContain('Default/Preferences')
   })
 })

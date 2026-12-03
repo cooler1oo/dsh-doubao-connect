@@ -23,6 +23,7 @@ import {
 import { browserLogin } from './doubao-auth-browser.ts'
 import { doubaoCatalogEntries, type DoubaoModelInfo } from './doubao-catalog.ts'
 import { invalidateDiscovery } from './doubao-discovery.ts'
+import { SettingsStore } from './infra/settings/index.ts'
 import { invalidateRenewals } from './doubao-upstream.ts'
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
@@ -341,10 +342,12 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 export function registerDoubaoSaveRoute(
   ctx: { webServer: WebServerLike },
   deps: {
+    /** Optional SettingsStore instance; used when `write`/`read` callbacks are omitted. */
+    store?: SettingsStore
     /** Where the plugin keeps its own settings file. */
-    write: (field: string, value: unknown) => void
+    write?: (field: string, value: unknown) => void
     /** Read it back, so the card renders what is actually on disk. */
-    read: () => unknown
+    read?: () => unknown
     onApplied?: (field: string, value: unknown) => void
     /**
      * Where the host-settings registration got to. Reported alongside a
@@ -352,8 +355,11 @@ export function registerDoubaoSaveRoute(
      * host namespace is missing and every write through it is dropped.
      */
     diagnostics?: () => unknown
-  },
+  } = {},
 ): () => void {
+  const store = deps.store ?? new SettingsStore()
+  const readSettings = deps.read ?? (() => store.read())
+  const writeSetting = deps.write ?? ((field: string, value: unknown) => { store.write(field, value) })
   return ctx.webServer.register({
     kind: 'exact',
     path: DOUBAO_SAVE_PATH,
@@ -368,7 +374,7 @@ export function registerDoubaoSaveRoute(
       // no matter what was saved.
       if (req.method === 'GET') {
         try {
-          json(res, 200, { ok: true, value: deps.read() })
+          json(res, 200, { ok: true, value: readSettings() })
         } catch (error: unknown) {
           json(res, 500, { ok: false, error: safeMessage(error) })
         }
@@ -391,11 +397,11 @@ export function registerDoubaoSaveRoute(
           json(res, 400, { error: `invalid value for ${field}` })
           return
         }
-        deps.write(field, value)
+        writeSetting(field, value)
         deps.onApplied?.(field, value)
         json(res, 200, {
           ok: true,
-          value: deps.read(),
+          value: readSettings(),
           ...(deps.diagnostics === undefined ? {} : { diagnostics: deps.diagnostics() }),
         })
       } catch (error: unknown) {
