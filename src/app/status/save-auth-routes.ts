@@ -9,19 +9,15 @@ import {
   type DoubaoAuthView,
 } from '../../shared/index.ts'
 import {
+  AccountSession,
   browserLogin,
-  invalidateCredentialCache,
-  loadDoubaoCredentials,
   parseSidGuardExpiry,
   saveBrowserCredentials,
-  type AccountSession,
   type AccountSessionProvider,
   type BrowserLoginResult,
 } from '../../infra/account/index.ts'
 import { invalidateDiscovery } from '../../infra/discovery/index.ts'
-import { invalidateQuotaCache } from '../../infra/quota/index.ts'
 import { SettingsStore } from '../../infra/settings/index.ts'
-import { invalidateRenewals } from '../../infra/upstream/index.ts'
 import { guardStatusRequest, readJsonBody, safeMessage, sendJson, type WebServerLike } from './http-helpers.ts'
 
 export { DOUBAO_AUTH_PATH, DOUBAO_SAVE_PATH }
@@ -92,8 +88,8 @@ export function registerDoubaoSaveRoute(
   })
 }
 
-function authView(session?: AccountSession): DoubaoAuthView {
-  const credentials = session !== undefined ? session.getCredentials() : loadDoubaoCredentials()
+function authView(session: AccountSession): DoubaoAuthView {
+  const credentials = session.getCredentials()
   const expiresAt = credentials.ok ? parseSidGuardExpiry(credentials.pairs) : null
   return {
     ok: true,
@@ -125,7 +121,7 @@ export function registerDoubaoAuthRoute(
         return
       }
       if (!guardStatusRequest(req, res, { write: req.method === 'POST' })) return
-      const session = deps.session ?? deps.sessionProvider?.getPrimary()
+      const session = deps.session ?? deps.sessionProvider?.getPrimary() ?? new AccountSession()
 
       if (req.method === 'GET') {
         try {
@@ -168,11 +164,8 @@ export function registerDoubaoAuthRoute(
       }
       try {
         persistCredentials(result.pairs)
-        invalidateCredentialCache()
-        invalidateRenewals()
-        invalidateQuotaCache(session?.accountId)
         invalidateDiscovery()
-        session?.onRelogin(result.pairs, result.capturedFingerprint)
+        session.onRelogin(result.pairs, result.capturedFingerprint)
         deps.onSignedIn?.()
         sendJson(res, 200, authView(session))
       } catch (error: unknown) {

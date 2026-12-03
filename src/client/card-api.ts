@@ -81,8 +81,9 @@ export async function fetchStats(signal?: AbortSignal): Promise<DoubaoStatsView 
   return (await response.json()) as DoubaoStatsView
 }
 
-export async function resetStatsRequest(): Promise<DoubaoStatsView | undefined> {
+export async function resetStatsRequest(signal?: AbortSignal): Promise<DoubaoStatsView | undefined> {
   const response = await fetch(DOUBAO_STATS_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', accept: 'application/json', ...WRITE_HEADERS },
@@ -92,17 +93,18 @@ export async function resetStatsRequest(): Promise<DoubaoStatsView | undefined> 
   return (await response.json()) as DoubaoStatsView
 }
 
-export async function fetchStoredSettings(): Promise<unknown> {
-  const response = await fetch(DOUBAO_SAVE_PATH, { method: 'GET' })
+export async function fetchStoredSettings(signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch(DOUBAO_SAVE_PATH, { method: 'GET', ...(signal === undefined ? {} : { signal }) })
   if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
   const body = await response.json() as { value?: unknown }
   return body.value
 }
 
-export async function persistSettingField(field: string, value: unknown): Promise<unknown> {
+export async function persistSettingField(field: string, value: unknown, signal?: AbortSignal): Promise<unknown> {
   let response: Response
   try {
     response = await fetch(DOUBAO_SAVE_PATH, {
+      ...(signal === undefined ? {} : { signal }),
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...WRITE_HEADERS },
       body: JSON.stringify({ field, value }),
@@ -123,8 +125,9 @@ export async function persistSettingField(field: string, value: unknown): Promis
   return detail.value
 }
 
-export async function fetchAuthState(): Promise<DoubaoAuthView> {
+export async function fetchAuthState(signal?: AbortSignal): Promise<DoubaoAuthView> {
   const response = await fetch(DOUBAO_AUTH_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'GET',
     headers: { accept: 'application/json' },
   })
@@ -132,8 +135,9 @@ export async function fetchAuthState(): Promise<DoubaoAuthView> {
   return (await response.json()) as DoubaoAuthView
 }
 
-export async function postAuthLogin(): Promise<DoubaoAuthView> {
+export async function postAuthLogin(signal?: AbortSignal): Promise<DoubaoAuthView> {
   const response = await fetch(DOUBAO_AUTH_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...WRITE_HEADERS },
     body: JSON.stringify({ action: 'login' }),

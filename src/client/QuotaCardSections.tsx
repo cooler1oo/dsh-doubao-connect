@@ -9,7 +9,7 @@ import type { QuotaCardController } from './useQuotaCardController.ts'
 
 export function QuotaSection(props: { ctrl: QuotaCardController }): ReactElement {
   const { ctrl } = props
-  const { t, quota, quotaFailure, busy, now, onRefresh } = ctrl
+  const { t, quota, quotaFailure, quotaBusy, now, onRefresh } = ctrl
   return (
     <div className="dbq-section">
       <div className="dbq-section-title">
@@ -81,8 +81,8 @@ export function QuotaSection(props: { ctrl: QuotaCardController }): ReactElement
         <div className="dbq-note dbq-error">{t('quota.fetchFailed', { reason: quotaFailure })}</div>
       )}
       <div className="dbq-actions">
-        <button type="button" className="dbq-btn" onClick={() => void onRefresh()} disabled={busy}>
-          {busy ? t('quota.refreshing') : t('quota.refresh')}
+        <button type="button" className="dbq-btn" onClick={() => void onRefresh()} disabled={quotaBusy}>
+          {quotaBusy ? t('quota.refreshing') : t('quota.refresh')}
         </button>
         <span className="dbq-note">{t('quota.autoNote')}</span>
       </div>
@@ -192,7 +192,7 @@ export function StatsSection(props: { ctrl: QuotaCardController }): ReactElement
 
 export function AccountAndAuthSection(props: { ctrl: QuotaCardController }): ReactElement {
   const { ctrl } = props
-  const { t, quota, quotaFetchError, stateTone, stateText, auth, canWrite, authBusy, authLoading, authError, relogin } = ctrl
+  const { t, quota, quotaFetchError, stateTone, stateText, auth, authBusy, authLoading, authError, relogin } = ctrl
   return (
     <>
       <div className="dbq-section">
@@ -233,7 +233,7 @@ export function AccountAndAuthSection(props: { ctrl: QuotaCardController }): Rea
             type="button"
             className="dbq-btn dbq-primary"
             onClick={() => void relogin()}
-            disabled={!canWrite || authBusy || authLoading}
+            disabled={authBusy || authLoading}
           >
             {authBusy ? t('auth.relogining') : t('auth.relogin')}
           </button>
@@ -248,7 +248,7 @@ export function ModelChecklistSection(props: { ctrl: QuotaCardController }): Rea
   const { ctrl } = props
   const {
     t, catalog, catalogBusy, models, draft, enabledCount, dirty, saved, saveError,
-    canWrite, busy, loadCatalog, toggle, selectAll, selectNone, onSave,
+    canWrite, saveBusy, loadCatalog, toggle, selectAll, selectNone, onSave,
   } = ctrl
   return (
     <div className="dbq-section">
@@ -315,9 +315,9 @@ export function ModelChecklistSection(props: { ctrl: QuotaCardController }): Rea
           type="button"
           className={`dbq-btn dbq-primary${dirty ? ' dbq-dirty' : ''}`}
           onClick={() => void onSave()}
-          disabled={!canWrite || !dirty || busy}
+          disabled={!canWrite || !dirty || saveBusy}
         >
-          {busy ? t('models.saving') : t('models.save')}
+          {saveBusy ? t('models.saving') : t('models.save')}
         </button>
         {dirty && <span className="dbq-dirty-flag">{t('models.dirty')}</span>}
         {!dirty && saved && <span className="dbq-saved">{t('models.saved')}</span>}
