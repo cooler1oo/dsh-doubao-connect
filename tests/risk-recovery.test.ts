@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
-import { clearRiskCircuit, riskCircuitRemainingMs, streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+let testClient = createTestUpstream()
+const streamChat: typeof testClient.streamChat = (prompt, opts) => testClient.streamChat(prompt, opts)
+const riskCircuitRemainingMs = () => testClient.session.riskCircuitRemainingMs()
+const clearRiskCircuit = () => { testClient.session.clearRiskCircuit(testClient.session.getEpoch()); testClient = createTestUpstream() }
 import { describeDoubaoFailure } from '../src/domain/wire/index.ts'
 
 const credentials: DoubaoCredentials = {
