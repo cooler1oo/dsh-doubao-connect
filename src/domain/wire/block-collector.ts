@@ -128,7 +128,7 @@ export function collectBlocks(
     const isThinking = blockType === THINKING_BLOCK_TYPE
       || (parentId !== '' && thinkingIds.has(parentId))
 
-    if (blockType === THINKING_BLOCK_TYPE && blockId !== undefined) {
+    if (isThinking && blockId !== undefined) {
       thinkingIds.add(blockId)
     }
 

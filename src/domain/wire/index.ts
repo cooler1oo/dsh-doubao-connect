@@ -82,8 +82,12 @@ export {
 
 export {
   IMAGE_ONLY_PLACEHOLDER_TEXT,
+  MAX_INLINE_IMAGES,
+  MAX_INLINE_IMAGES_TOTAL_BYTES,
+  MAX_INLINE_IMAGE_BYTES,
   SUPPORTED_INLINE_IMAGE_MIME_EXT,
   SVG_INLINE_MAX_BYTES,
+  assertInlineImagesWithinLimits,
   contentHasImageUrl,
   extractVisionFromMessages,
   parseInlineDataUrl,

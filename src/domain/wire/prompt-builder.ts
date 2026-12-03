@@ -202,8 +202,33 @@ export function fitPromptToByteBudget<T extends { role?: string; content?: unkno
 
   const last = kept[kept.length - 1]!
   const text = typeof last.content === 'string' ? last.content : flattenContent(last.content)
-  const overshoot = bytes(kept) - budget
-  const charsToCut = Math.min(text.length, Math.max(0, overshoot) + 1)
-  const clipped = { ...last, content: text.slice(charsToCut) } as T
+  const effectiveBudget = Math.max(4, budget)
+  const measureCandidate = (candidate: string): number => bytes([{ ...last, content: candidate } as T])
+  let lo = 0
+  let hi = text.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const adjusted = mid < text.length && text.charCodeAt(mid) >= 0xdc00 && text.charCodeAt(mid) <= 0xdfff
+      ? mid + 1
+      : mid
+    if (measureCandidate(text.slice(adjusted)) <= effectiveBudget) {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  let cut = lo
+  if (cut < text.length && text.charCodeAt(cut) >= 0xdc00 && text.charCodeAt(cut) <= 0xdfff) {
+    cut += 1
+  }
+  let tail = text.slice(cut)
+  if (tail === '' && text.length > 0) {
+    const lastUnit = text.charCodeAt(text.length - 1)
+    const start = lastUnit >= 0xdc00 && lastUnit <= 0xdfff && text.length >= 2
+      ? text.length - 2
+      : text.length - 1
+    tail = text.slice(start)
+  }
+  const clipped = { ...last, content: tail } as T
   return { messages: [clipped], dropped, truncated: true }
 }
