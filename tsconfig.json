@@ -4,6 +4,7 @@
     "noImplicitAny": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
+    "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "module": "esnext",
     "moduleResolution": "bundler",

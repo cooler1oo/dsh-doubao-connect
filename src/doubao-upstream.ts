@@ -321,15 +321,19 @@ export class DoubaoUpstreamError extends Error {
   readonly truncated: boolean
   readonly kindHint: DoubaoErrorKind | undefined
   readonly local: boolean
+  readonly code: number | undefined
+  readonly rateLimited: boolean
 
   constructor(
     message: string,
-    readonly code?: number,
-    readonly rateLimited = false,
+    code?: number,
+    rateLimited = false,
     meta: DoubaoUpstreamErrorMeta = {},
   ) {
     super(message)
     this.name = 'DoubaoUpstreamError'
+    this.code = code
+    this.rateLimited = rateLimited
     this.httpStatus = meta.httpStatus
     this.transport = meta.transport === true
     this.truncated = meta.truncated === true

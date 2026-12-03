@@ -39,8 +39,10 @@ import {
   TOOL_EMULATION_FIELD,
   enabledIdsOf,
   profileDirOf,
+  toolEmulationOf,
   type DoubaoSettings,
 } from './doubao-config.ts'
+import { DEFAULT_PROFILE_DIR } from './shared/index.ts'
 
 /** Absolute path of the settings file. Mirrors where the credential cache lives. */
 export function settingsFilePath(): string {
@@ -89,8 +91,8 @@ export function readStoredSettings(path: string = settingsFilePath()): Partial<D
 export function withStoredSettings(config: unknown, path: string = settingsFilePath()): DoubaoSettings {
   const base: DoubaoSettings = {
     enabledModelIds: enabledIdsOf(config) ?? [],
-    toolEmulation: (config as { toolEmulation?: unknown } | undefined)?.toolEmulation !== false,
-    profileDir: profileDirOf(config) ?? '',
+    toolEmulation: toolEmulationOf(config),
+    profileDir: profileDirOf(config) ?? DEFAULT_PROFILE_DIR,
   }
   const stored = readStoredSettings(path)
   return {
