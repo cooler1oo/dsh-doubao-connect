@@ -11,9 +11,9 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { DoubaoModelEntry, DoubaoRateTag } from './contract.ts'
+import type { DoubaoModelEntry, DoubaoRateTag } from '../shared/index.ts'
 import type { Translate } from './locales.ts'
-import { DOUBAO_CARD_CSS } from './styles.ts'
+import { STYLE_ELEMENT_ID, ensureDoubaoStyles } from './styles.ts'
 import {
   findCatalogModelEntry,
   isDoubaoProviderId,
@@ -24,21 +24,7 @@ import {
   useObservedTriggerModel,
 } from './DoubaoCatalogStore.ts'
 
-export const STYLE_ELEMENT_ID = 'dsh-doubao-connect-styles'
-
-/** Ensure plugin CSS is present in `<head>` even before Settings is opened. */
-export function ensureDoubaoStyles(): void {
-  if (typeof document === 'undefined' || !document.head) return
-  let existing = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null
-  if (existing === null) {
-    existing = document.createElement('style')
-    existing.id = STYLE_ELEMENT_ID
-    document.head.appendChild(existing)
-  }
-  if (existing.textContent !== DOUBAO_CARD_CSS) {
-    existing.textContent = DOUBAO_CARD_CSS
-  }
-}
+export { STYLE_ELEMENT_ID, ensureDoubaoStyles }
 
 export interface HostModelBadge {
   text: unknown

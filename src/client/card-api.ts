@@ -6,18 +6,15 @@
  */
 import {
   DOUBAO_AUTH_PATH,
-  DOUBAO_CATALOG_PATH,
   DOUBAO_QUOTA_PATH,
   DOUBAO_SAVE_PATH,
   DOUBAO_STATS_PATH,
+  DOUBAO_WRITE_HEADER,
   formatCountdown,
-} from './contract.ts'
-import type {
-  DoubaoAuthView,
-  DoubaoCatalogView,
-  DoubaoQuotaView,
-  DoubaoStatsView,
-} from './contract.ts'
+  type DoubaoAuthView,
+  type DoubaoQuotaView,
+  type DoubaoStatsView,
+} from '../shared/index.ts'
 import type { DoubaoCardKey } from './locales.ts'
 
 export type CardTranslate = (key: DoubaoCardKey, vars?: Record<string, string | number>) => string
@@ -26,7 +23,7 @@ export type CardTranslate = (key: DoubaoCardKey, vars?: Record<string, string | 
  * Header every write carries so cross-site pages cannot trigger writes without
  * a CORS preflight (which the loopback routes never approve).
  */
-export const WRITE_HEADERS = { 'x-dsh-doubao-write': '1' } as const
+export const WRITE_HEADERS = { [DOUBAO_WRITE_HEADER]: '1' } as const
 
 async function readQuotaResponse(response: Response): Promise<DoubaoQuotaView> {
   if (!response.ok) {
@@ -57,17 +54,6 @@ export async function refreshQuota(signal?: AbortSignal): Promise<DoubaoQuotaVie
     headers: { accept: 'application/json', ...WRITE_HEADERS },
   })
   return readQuotaResponse(response)
-}
-
-export async function fetchCatalog(signal: AbortSignal): Promise<DoubaoCatalogView | undefined> {
-  const response = await fetch(DOUBAO_CATALOG_PATH, {
-    method: 'POST',
-    credentials: 'same-origin',
-    signal,
-    headers: { accept: 'application/json', ...WRITE_HEADERS },
-  })
-  if (!response.ok) return undefined
-  return (await response.json()) as DoubaoCatalogView
 }
 
 export async function fetchStats(signal?: AbortSignal): Promise<DoubaoStatsView | undefined> {

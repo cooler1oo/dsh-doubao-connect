@@ -27,10 +27,10 @@ import type { DoubaoCardInjected } from './DoubaoQuotaCard.tsx'
 import {
   DoubaoComposerRateControl,
   DoubaoModelOptionLabel,
-  ensureDoubaoStyles,
   type ComposerRightSlotProps,
   type ModelLabelSlotProps,
 } from './DoubaoRateControls.tsx'
+import { ensureDoubaoStyles } from './styles.ts'
 import { NAMESPACE, en, zh, translator } from './locales.ts'
 import type { DoubaoCardKey } from './locales.ts'
 
