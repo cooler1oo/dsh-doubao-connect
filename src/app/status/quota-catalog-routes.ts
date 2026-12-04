@@ -8,20 +8,19 @@ import {
   DOUBAO_QUOTA_PATH,
   DOUBAO_STATS_PATH,
 } from '../../shared/index.ts'
-import type { DoubaoQuotaView, DoubaoQuotaWindowView as QuotaWindowView } from '../../shared/index.ts'
-import { doubaoCatalogEntries, type DoubaoCatalogEntry, type DoubaoModelInfo } from '../../domain/catalog/index.ts'
+import type { DoubaoCatalogView, DoubaoQuotaView, DoubaoQuotaWindowView as QuotaWindowView } from '../../shared/index.ts'
+import { doubaoCatalogEntries, type DoubaoModelInfo } from '../../domain/catalog/index.ts'
 import type { DoubaoStatsView } from '../../domain/stats/index.ts'
 import {
   describeProfileLocation,
   type AccountSession,
   type AccountSessionProvider,
 } from '../../infra/account/index.ts'
-import { invalidateDiscovery } from '../../infra/discovery/index.ts'
-import { fetchQuota, invalidateQuotaCache, projectQuotaView } from '../../infra/quota/index.ts'
+import { fetchQuota, projectQuotaView } from '../../infra/quota/index.ts'
 import { guardStatusRequest, readJsonBody, safeMessage, sendJson, type WebServerLike } from './http-helpers.ts'
 
 export { DOUBAO_CATALOG_PATH, DOUBAO_QUOTA_PATH, DOUBAO_STATS_PATH }
-export type { DoubaoQuotaView, QuotaWindowView }
+export type { DoubaoCatalogView, DoubaoQuotaView, QuotaWindowView }
 
 const PROFILE_LOCATION_TTL_MS = 5 * 60 * 1000
 
@@ -78,7 +77,7 @@ export function registerDoubaoQuotaRoute(
       const session = deps.session ?? deps.sessionProvider?.getPrimary()
       const force = req.method === 'POST'
       if (force) {
-        invalidateQuotaCache(session?.accountId)
+        session?.invalidateQuotaCache()
         cachedProfile = undefined
         deps.onRefresh?.()
       }
@@ -95,16 +94,11 @@ export function registerDoubaoQuotaRoute(
   })
 }
 
-export interface DoubaoCatalogView {
-  ok: boolean
-  models: DoubaoCatalogEntry[]
-  error: string | null
-}
-
 export function registerDoubaoCatalogRoute(
   ctx: { webServer: WebServerLike },
   deps: {
     modelsProvider?: () => readonly DoubaoModelInfo[]
+    savedEnabledIdsProvider?: () => readonly string[] | undefined
     refreshModels?: () => Promise<void> | void
     onRefreshed?: () => void
   } = {},
@@ -119,12 +113,16 @@ export function registerDoubaoCatalogRoute(
       }
       if (!guardStatusRequest(req, res, { write: req.method === 'POST' })) return
       if (req.method === 'POST') {
-        invalidateDiscovery()
         await deps.refreshModels?.()
         deps.onRefreshed?.()
       }
       const models = deps.modelsProvider === undefined ? undefined : deps.modelsProvider()
-      const payload: DoubaoCatalogView = { ok: true, models: doubaoCatalogEntries(models), error: null }
+      const savedEnabledIds = deps.savedEnabledIdsProvider?.()
+      const payload: DoubaoCatalogView = {
+        ok: true,
+        models: doubaoCatalogEntries(models, savedEnabledIds),
+        error: null,
+      }
       sendJson(res, 200, payload)
     },
   })

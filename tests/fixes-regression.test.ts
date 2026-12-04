@@ -3,13 +3,15 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/domain/catalog/index.ts'
 import { buildImagePrompt } from '../src/domain/wire/index.ts'
 import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
-import { evaluateQuotaExhausted, invalidateQuotaCache } from '../src/infra/quota/index.ts'
-import { invalidateDiscovery, liveModels, parseBriefListResponse, readPreferencesEntries, refreshDiscovery } from '../src/infra/discovery/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
+import { evaluateQuotaExhausted } from '../src/infra/quota/index.ts'
+import { createModelDiscovery, parseBriefListResponse } from '../src/infra/discovery/index.ts'
 import { setProfileOverride } from '../src/infra/account/index.ts'
 import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
 import { registerDoubaoCatalogRoute, WRITE_HEADER } from '../src/app/status/index.ts'
@@ -52,11 +54,6 @@ function frame(event: string, data: unknown): string {
 let tempDirs: string[] = []
 let shims: Array<{ close: () => Promise<void> }> = []
 
-beforeEach(() => {
-  invalidateDiscovery()
-  invalidateQuotaCache()
-})
-
 afterEach(async () => {
   vi.unstubAllGlobals()
   setProfileOverride(undefined)
@@ -79,7 +76,7 @@ describe('DSH workspace tool routing', () => {
       if (url.includes('/chat/completion')) chatCalls += 1
       return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials, toolEmulation: () => true })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials), toolEmulation: () => true })
     shims.push(shim)
     const base = await shim.baseUrl()
     const response = await realFetch(base + '/v1/chat/completions', {
@@ -182,7 +179,7 @@ describe('image generation regressions', () => {
     )
 
     const shim = createDoubaoShim({
-      resolveCredentials: () => credentials,
+      sessionProvider: makeTestSessionProvider(() => credentials),
       toolEmulation: () => true,
     })
     shims.push(shim)
@@ -385,9 +382,10 @@ describe('model discovery and catalog completeness regressions', () => {
       },
     })
     setProfileOverride(profile)
-    const entries = readPreferencesEntries()
-    expect(entries.map((e) => e.key)).toEqual(['0', 'person-deepseek-v4-pro-ga-260813'])
-    expect(liveModels().map((m) => m.id)).toContain('person-deepseek-v4-pro-ga-260813')
+    const discovery = createModelDiscovery({ listProfileDirs: () => [profile] })
+    const ids = discovery.list().map((m) => m.id)
+    expect(ids).toContain('0')
+    expect(ids).toContain('person-deepseek-v4-pro-ga-260813')
   })
 
   it('invokes onBaseUrlReady once shim port settles so adapter updates models from []', async () => {
@@ -464,9 +462,12 @@ describe('model discovery and catalog completeness regressions', () => {
     expect(payload.models.map((m) => m.id)).toContain('extra-1')
   })
 
-  it('falls back gracefully in refreshDiscovery when offline without throwing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down') }))
-    const models = await refreshDiscovery({ force: true })
+  it('falls back gracefully in ModelDiscovery.refresh when offline without throwing', async () => {
+    const discovery = createModelDiscovery({
+      listProfileDirs: () => [],
+      fetchBriefList: async () => { throw new Error('network down') },
+    })
+    const models = await discovery.refresh({ force: true })
     expect(models.length).toBeGreaterThanOrEqual(DOUBAO_MODELS.length)
   })
 })

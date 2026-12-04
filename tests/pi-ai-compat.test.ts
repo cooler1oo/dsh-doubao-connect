@@ -25,7 +25,7 @@ describe('pi-ai 兼容配置与上下文桥接', () => {
     expect(packageJson.overrides?.['@deepseek-ai/dsh-llm-pi-ai']).toBe('0.2.2-rc.5')
     expect(packageJson.devDependencies?.['@earendil-works/pi-ai']).toContain('1.7.0')
     expect(packageJson.peerDependencies?.['@earendil-works/pi-ai']).toContain('>=1.0.0-0 <2.0.0')
-    expect(packageJson.peerDependenciesMeta?.['@earendil-works/pi-ai']?.optional).toBe(true)
+    expect(packageJson.peerDependenciesMeta?.['@earendil-works/pi-ai']?.optional).not.toBe(true)
   })
 
   it('代际判定：1.x 一律 modern，解析失败默认 modern', () => {

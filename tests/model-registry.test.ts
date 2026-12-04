@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_IMAGE_MODEL_NAME,
   DOUBAO_IMAGE_MODEL_ID,
   ModelRegistry,
   resolveReasoningLevel,
@@ -14,7 +15,7 @@ import {
 } from '../src/domain/catalog/index.ts'
 import {
   createModelDiscovery,
-  readImageModelLabel,
+  DOUBAO_IMAGE_MODEL_NAME,
 } from '../src/infra/discovery/index.ts'
 
 describe('resolveReasoningLevel', () => {
@@ -59,6 +60,7 @@ describe('ModelRegistry', () => {
     const merged = registry.updateDiscovered(discovered)
     expect(merged.some((m) => m.id === '4')).toBe(false)
     expect(merged.find((m) => m.id === DOUBAO_IMAGE_MODEL_ID)?.name).toBe('自定义生图')
+    expect(merged.find((m) => m.id === DOUBAO_IMAGE_MODEL_ID)?.reasoning).toBe(false)
     expect(registry.isTaskModel('person-kimi-k3-261111')).toBe(true)
     expect(registry.isTaskModel('5')).toBe(true)
     expect(registry.isTaskModel('0')).toBe(false)
@@ -111,17 +113,11 @@ describe('infra/discovery', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('reads image-models.json label overlay and degrades cleanly when absent or corrupt', () => {
-    const valid = join(dir, 'image-models.json')
-    writeFileSync(valid, JSON.stringify({ label: '豆包 生图（Seedream 6.0）' }), 'utf8')
-    expect(readImageModelLabel(valid)).toBe('豆包 生图（Seedream 6.0）')
-    expect(readImageModelLabel(join(dir, 'missing.json'))).toBeUndefined()
-    const bad = join(dir, 'bad.json')
-    writeFileSync(bad, '{not-json', 'utf8')
-    expect(readImageModelLabel(bad)).toBeUndefined()
+  it('inlines DOUBAO_IMAGE_MODEL_NAME without external JSON overlay', () => {
+    expect(DOUBAO_IMAGE_MODEL_NAME).toBe(DEFAULT_IMAGE_MODEL_NAME)
   })
 
-  it('merges HTTP brief_list over Preferences cache and respects invalidate()', async () => {
+  it('merges HTTP brief_list over Preferences cache and respects force refresh', async () => {
     const profileDir = join(dir, 'User Data')
     mkdirSync(join(profileDir, 'Default'), { recursive: true })
     const cacheBlob = JSON.stringify({
@@ -173,21 +169,20 @@ describe('infra/discovery', () => {
     })
 
     // Before HTTP refresh: Preferences entry is visible
-    expect(discovery.liveModels().some((m) => m.id === 'person-glm-5-3-flash-261111')).toBe(true)
+    expect(discovery.list().some((m) => m.id === 'person-glm-5-3-flash-261111')).toBe(true)
 
     // After HTTP refresh: both HTTP and Preferences entries are present
-    const refreshed = await discovery.refreshDiscovery()
+    const refreshed = await discovery.refresh()
     expect(httpCalls).toBe(1)
     expect(refreshed.some((m) => m.id === 'person-deepseek-v4-pro')).toBe(true)
     expect(refreshed.some((m) => m.id === 'person-glm-5-3-flash-261111')).toBe(true)
 
     // Within TTL: does not re-fetch HTTP
-    await discovery.refreshDiscovery()
+    await discovery.refresh()
     expect(httpCalls).toBe(1)
 
-    // After invalidate: re-fetches HTTP
-    discovery.invalidate()
-    await discovery.refreshDiscovery()
+    // Force refresh bypasses TTL and re-fetches HTTP
+    await discovery.refresh({ force: true })
     expect(httpCalls).toBe(2)
   })
 })

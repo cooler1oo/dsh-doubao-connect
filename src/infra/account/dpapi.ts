@@ -8,6 +8,8 @@
  *   - Plaintext payloads travel exclusively over stdin/stdout and never in the
  *     child environment.
  *   - Child environment is restricted to a minimal system allow-list.
+ *   - Both PowerShell invocations are bounded by `DPAPI_TIMEOUT_MS` (10s).
+ *   - Output parsing strictly requires exit status === 0 AND `DSH_DPAPI_OK:` prefix.
  *
  * @module dsh-doubao-connect/infra/account/dpapi
  */
@@ -19,10 +21,29 @@ import { spawnSync } from 'node:child_process'
 const DPAPI_OK_PREFIX = 'DSH_DPAPI_OK:'
 const BASE64_OUTPUT = /^[A-Za-z0-9+/]+={0,2}$/
 
+export const DPAPI_TIMEOUT_MS = 10_000
+
+export interface DpapiCallDeps {
+  spawnSyncFn?: typeof spawnSync
+  resolvePowershell?: () => string
+  timeoutMs?: number
+}
+
 export class DpapiBlobRejectedError extends Error {
   constructor() {
     super('Windows DPAPI rejected the blob (CryptUnprotectData returned false)')
     this.name = 'DpapiBlobRejectedError'
+  }
+}
+
+export class DpapiTimeoutError extends Error {
+  constructor(timeoutMs: number, detail?: string) {
+    super(
+      detail
+        ? `Windows DPAPI helper timed out after ${String(timeoutMs)}ms: ${detail}`
+        : `Windows DPAPI helper timed out after ${String(timeoutMs)}ms`,
+    )
+    this.name = 'DpapiTimeoutError'
   }
 }
 
@@ -36,7 +57,7 @@ export function resolveSystemPowershellPath(
   env: NodeJS.ProcessEnv = process.env,
   existsFn: (path: string) => boolean = existsSync,
 ): string {
-  const root = env.SystemRoot ?? env.windir ?? 'C:\\Windows'
+  const root = env.SystemRoot?.trim() || env.windir?.trim() || 'C:\\Windows'
   const direct = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   if (!existsFn(direct)) {
     throw new Error(`System32 Windows PowerShell not found at ${direct}`)
@@ -73,48 +94,93 @@ export function dpapiChildEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJ
   return env
 }
 
-function parseDpapiStdout(result: {
-  status: number | null
-  stdout: string | null
-  stderr: string | null
-  error?: Error
-}): Buffer {
+/**
+ * Strictly validate DPAPI helper process output:
+ *   - `ETIMEDOUT` throws `DpapiTimeoutError`.
+ *   - Must have `result.status === 0` (non-zero with `DPAPI_CALL_FAILED` throws `DpapiBlobRejectedError`).
+ *   - Must contain a line prefixed with `DSH_DPAPI_OK:` followed by valid non-empty base64.
+ *   - Bare base64 lines without `DSH_DPAPI_OK:` are always rejected.
+ */
+export function parseDpapiStdout(
+  result: {
+    status: number | null
+    stdout: string | null
+    stderr: string | null
+    error?: Error
+  },
+  timeoutMs: number = DPAPI_TIMEOUT_MS,
+): Buffer {
   if (result.error !== undefined) {
+    const code = (result.error as NodeJS.ErrnoException).code
+    if (code === 'ETIMEDOUT') {
+      throw new DpapiTimeoutError(timeoutMs, result.error.message)
+    }
     throw new Error(`Windows DPAPI helper failed to start: ${result.error.message}`)
   }
   const stdout = result.stdout ?? ''
-  if (stdout.trim() === '') {
-    const stderr = result.stderr ?? ''
+  const stderr = result.stderr ?? ''
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+
+  if (lines.includes('DPAPI_CALL_FAILED')) {
+    throw new DpapiBlobRejectedError()
+  }
+
+  if (result.status !== 0) {
     throw new Error(
-      `Windows DPAPI helper produced no output (status=${result.status}, ` +
-      `stdout=${JSON.stringify(stdout.slice(0, 120))}, ` +
+      `Windows DPAPI helper exited with status ${String(result.status)} ` +
+      `(stdout=${JSON.stringify(stdout.slice(0, 120))}, stderr=${JSON.stringify(stderr.slice(-400))})`,
+    )
+  }
+
+  if (lines.length === 0) {
+    throw new Error(
+      `Windows DPAPI helper produced no output (status=${String(result.status)}, ` +
       `stderr=${JSON.stringify(stderr.slice(-400))})`,
     )
   }
-  for (const line of stdout.split(/\r?\n/).reverse()) {
-    const candidate = line.trim()
-    if (!candidate || candidate.startsWith('#') || candidate.startsWith('<')) continue
-    if (candidate === 'DPAPI_CALL_FAILED') {
-      throw new DpapiBlobRejectedError()
-    }
-    const payload = candidate.startsWith(DPAPI_OK_PREFIX)
-      ? candidate.slice(DPAPI_OK_PREFIX.length)
-      : candidate
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const candidate = lines[i]!
+    if (!candidate.startsWith(DPAPI_OK_PREFIX)) continue
+    const payload = candidate.slice(DPAPI_OK_PREFIX.length)
     if (!BASE64_OUTPUT.test(payload) || payload.length % 4 !== 0) continue
     const decoded = Buffer.from(payload, 'base64')
     if (decoded.length > 0) return decoded
   }
-  const stderr = result.stderr ?? ''
+
   throw new Error(
-    `DPAPI helper returned no usable output (status=${result.status}, stderr=${JSON.stringify(stderr.slice(-300))})`,
+    `DPAPI helper output missing ${DPAPI_OK_PREFIX} prefix (status=${String(result.status)}, stderr=${JSON.stringify(stderr.slice(-300))})`,
   )
+}
+
+function runPowershellDpapi(
+  args: string[],
+  blob: Buffer,
+  deps: DpapiCallDeps,
+): Buffer {
+  const timeoutMs = deps.timeoutMs ?? DPAPI_TIMEOUT_MS
+  const run = deps.spawnSyncFn ?? spawnSync
+  const powershell = deps.resolvePowershell ? deps.resolvePowershell() : resolveSystemPowershellPath()
+  const result = run(powershell, args, {
+    encoding: 'utf8',
+    maxBuffer: 1 << 24,
+    timeout: timeoutMs,
+    windowsHide: true,
+    input: blob.toString('base64'),
+    env: dpapiChildEnv(),
+  })
+  return parseDpapiStdout(result, timeoutMs)
 }
 
 /**
  * Primary DPAPI path using signed built-in .NET `System.Security` assembly via
  * `-EncodedCommand` (avoids temp `.ps1` compilation when GPO/AV blocks it).
  */
-function dpapiCallProtectedData(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
+function dpapiCallProtectedData(
+  mode: 'protect' | 'unprotect',
+  blob: Buffer,
+  deps: DpapiCallDeps,
+): Buffer {
   const op = mode === 'protect' ? 'Protect' : 'Unprotect'
   const ps = [
     "$ErrorActionPreference = 'Stop'",
@@ -132,24 +198,21 @@ function dpapiCallProtectedData(mode: 'protect' | 'unprotect', blob: Buffer): Bu
     `[Console]::Out.Write('${DPAPI_OK_PREFIX}' + [System.Convert]::ToBase64String($out))`,
   ].join('\r\n')
   const encoded = Buffer.from(ps, 'utf16le').toString('base64')
-  const result = spawnSync(
-    resolveSystemPowershellPath(),
+  return runPowershellDpapi(
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    {
-      encoding: 'utf8',
-      maxBuffer: 1 << 24,
-      windowsHide: true,
-      input: blob.toString('base64'),
-      env: dpapiChildEnv(),
-    },
+    blob,
+    deps,
   )
-  return parseDpapiStdout(result)
 }
 
 /**
  * Fallback DPAPI path calling `crypt32.dll` directly via P/Invoke in a temp script.
  */
-function dpapiCallNative(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
+function dpapiCallNative(
+  mode: 'protect' | 'unprotect',
+  blob: Buffer,
+  deps: DpapiCallDeps,
+): Buffer {
   const script = [
     'param([string]$Mode = "unprotect")',
     "$ErrorActionPreference = 'Stop'",
@@ -181,18 +244,11 @@ function dpapiCallNative(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
   const scriptPath = join(scratch, 'unprotect.ps1')
   try {
     writeFileSync(scriptPath, script, 'utf8')
-    const result = spawnSync(
-      resolveSystemPowershellPath(),
+    return runPowershellDpapi(
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, mode],
-      {
-        encoding: 'utf8',
-        maxBuffer: 1 << 24,
-        windowsHide: true,
-        input: blob.toString('base64'),
-        env: dpapiChildEnv(),
-      },
+      blob,
+      deps,
     )
-    return parseDpapiStdout(result)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -201,11 +257,15 @@ function dpapiCallNative(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
 /**
  * Call CryptProtectData / CryptUnprotectData via a short-lived PowerShell child.
  */
-export function dpapiCall(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
+export function dpapiCall(
+  mode: 'protect' | 'unprotect',
+  blob: Buffer,
+  deps: DpapiCallDeps = {},
+): Buffer {
   try {
-    return dpapiCallProtectedData(mode, blob)
+    return dpapiCallProtectedData(mode, blob, deps)
   } catch (error: unknown) {
-    if (error instanceof DpapiBlobRejectedError) throw error
-    return dpapiCallNative(mode, blob)
+    if (error instanceof DpapiBlobRejectedError || error instanceof DpapiTimeoutError) throw error
+    return dpapiCallNative(mode, blob, deps)
   }
 }

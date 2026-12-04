@@ -6,19 +6,22 @@
  * drive — or who moved `User Data` there, which the installer offers — got
  * "Doubao user profile not found" on a perfectly working install.
  *
- * The interesting cases are the ordering ones. Cheap-but-wrong must not beat
- * expensive-but-right, and a stale copy must never shadow the live profile.
+ * Additionally (#42): when a cheap strategy (manual, env, or AppData) already
+ * hits a valid profile, the synchronous PowerShell process probe MUST NOT run,
+ * and probe results are cached with TTL + explicit/override invalidation.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   describeProfileLocation,
   extractUserDataDir,
   findDoubaoUserDataDir,
   listDoubaoProfiles,
+  PROFILE_CACHE_TTL_MS,
   PROFILE_ENV,
+  resetProfileProbeCache,
   setProfileOverride,
 } from '../src/infra/account/index.ts'
 
@@ -35,9 +38,12 @@ function makeProfile(parent: string, name = 'User Data'): string {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'doubao-profile-'))
+  resetProfileProbeCache()
 })
 
 afterEach(() => {
+  setProfileOverride(undefined)
+  resetProfileProbeCache()
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -71,17 +77,19 @@ describe('extractUserDataDir', () => {
 })
 
 describe('listDoubaoProfiles ordering', () => {
-  it('honours the environment override above everything else', () => {
+  it('honours the environment override above everything else without calling processCommandLines', () => {
     const chosen = makeProfile(join(root, 'elsewhere'))
+    const processSpy = vi.fn(() => [])
     const profiles = listDoubaoProfiles({
       env: { [PROFILE_ENV]: chosen },
       appDataBases: [],
-      processCommandLines: () => [],
+      processCommandLines: processSpy,
       scanRoots: [],
       platform: 'win32',
     })
     expect(profiles).toHaveLength(1)
     expect(profiles[0]).toEqual({ dir: chosen, source: 'env' })
+    expect(processSpy).not.toHaveBeenCalled()
   })
 
   it('accepts the parent directory in the override, since that is the natural reading', () => {
@@ -133,32 +141,38 @@ describe('listDoubaoProfiles ordering', () => {
     expect(profiles).toEqual([])
   })
 
-  it('lists the stale AppData copy AND the live one so the caller can pick', () => {
-    const stale = makeProfile(join(root, 'appdata'))
+  it('skips synchronous PowerShell process probe when AppData already hits a valid profile', () => {
+    const appdata = makeProfile(join(root, 'appdata'))
     const live = makeProfile(join(root, 'd-drive'))
+    const processSpy = vi.fn(() => [`Doubao.exe "--user-data-dir=${live}"`])
     const profiles = listDoubaoProfiles({
       env: {},
-      appDataBases: [stale],
-      processCommandLines: () => [`Doubao.exe "--user-data-dir=${live}"`],
+      appDataBases: [appdata],
+      processCommandLines: processSpy,
       scanRoots: [],
       platform: 'win32',
     })
-    // Order is appdata → process: cheap first, but both are offered because the
-    // credential loader retries on the ones that do not decrypt.
-    expect(profiles.map((entry) => entry.source)).toEqual(['appdata', 'process'])
+    expect(profiles).toEqual([{ dir: appdata, source: 'appdata' }])
+    expect(processSpy).not.toHaveBeenCalled()
   })
 
-  it('deduplicates case-insensitively, since the probe and AppData often agree', () => {
+  it('deduplicates case-insensitively across env and AppData (works on both Linux and Windows)', () => {
     const live = makeProfile(join(root, 'shared'))
+    const expectedCookie = join(live, 'Default', 'Network', 'Cookies').toLowerCase()
+    const caseInsensitiveExists = (p: string): boolean =>
+      existsSync(p) || p.toLowerCase() === expectedCookie
+    const processSpy = vi.fn(() => [`Doubao.exe "--user-data-dir=${live}"`])
     const profiles = listDoubaoProfiles({
       env: { [PROFILE_ENV]: live.toUpperCase() },
       appDataBases: [live],
-      processCommandLines: () => [`Doubao.exe "--user-data-dir=${live}"`],
+      processCommandLines: processSpy,
       scanRoots: [],
       platform: 'win32',
+      exists: caseInsensitiveExists,
     })
     expect(profiles).toHaveLength(1)
     expect(profiles[0]?.source).toBe('env')
+    expect(processSpy).not.toHaveBeenCalled()
   })
 
   it('returns nothing on a non-Windows platform even with a valid override', () => {
@@ -271,27 +285,22 @@ describe('findDoubaoUserDataDir / describeProfileLocation', () => {
 })
 
 describe('manual override', () => {
-  it('wins over every automatic strategy', () => {
-    // Someone who picks a folder in the card has already answered the question
-    // the probes are asking, so no probe is consulted at all.
+  it('wins over every automatic strategy without invoking processCommandLines', () => {
     const manual = makeProfile(root, 'Chosen')
     const appdata = makeProfile(join(root, 'appdata'), 'User Data')
-    // `processCommandLines` is stubbed because this machine runs a real client:
-    // without it the probe returns the developer's own profile and the test
-    // would pass or fail depending on whose laptop it runs on.
+    const processSpy = vi.fn(() => [])
     const profiles = listDoubaoProfiles({
       manual,
       appDataBases: [join(root, 'appdata', 'User Data')],
-      processCommandLines: () => [],
+      processCommandLines: processSpy,
+      platform: 'win32',
     })
     expect(profiles[0]).toEqual({ dir: manual, source: 'manual' })
-    expect(profiles.some(entry => entry.dir === appdata)).toBe(true)
+    expect(profiles.some((entry) => entry.dir === appdata)).toBe(true)
+    expect(processSpy).not.toHaveBeenCalled()
   })
 
   it('is ignored when the folder holds no Doubao data', () => {
-    // A stale pick must not brick credential loading: the automatic probes run
-    // instead, so the user sees their quota with a wrong-but-working path
-    // rather than "not found" forever.
     const empty = join(root, 'empty')
     mkdirSync(empty, { recursive: true })
     const appdata = makeProfile(join(root, 'appdata'), 'User Data')
@@ -299,15 +308,19 @@ describe('manual override', () => {
       manual: empty,
       appDataBases: [join(root, 'appdata', 'User Data')],
       processCommandLines: () => [],
+      platform: 'win32',
     })
     expect(profiles).toEqual([{ dir: appdata, source: 'appdata' }])
   })
 
   it('accepts the parent folder and looks one level down', () => {
-    // The picker hands back whatever the user clicked, and people click the
-    // install folder (`D:\Doubao`) rather than the `User Data` inside it.
     const manual = makeProfile(root, 'User Data')
-    const profiles = listDoubaoProfiles({ manual: root, appDataBases: [], processCommandLines: () => [] })
+    const profiles = listDoubaoProfiles({
+      manual: root,
+      appDataBases: [],
+      processCommandLines: () => [],
+      platform: 'win32',
+    })
     expect(profiles[0]).toEqual({ dir: manual, source: 'manual' })
   })
 
@@ -315,15 +328,22 @@ describe('manual override', () => {
     const manual = makeProfile(root, 'Chosen')
     setProfileOverride(manual)
     try {
-      expect(listDoubaoProfiles({ appDataBases: [], processCommandLines: () => [] })[0]?.source).toBe('manual')
+      expect(
+        listDoubaoProfiles({
+          appDataBases: [],
+          processCommandLines: () => [],
+          platform: 'win32',
+        })[0]?.source,
+      ).toBe('manual')
       setProfileOverride(undefined)
-      // Nothing left to find: no appdata candidate, no client process, and the
-      // drive scan is kept out of the way with a zero budget.
-      expect(listDoubaoProfiles({
-        appDataBases: [],
-        processCommandLines: () => [],
-        scanRoots: [],
-      })).toEqual([])
+      expect(
+        listDoubaoProfiles({
+          appDataBases: [],
+          processCommandLines: () => [],
+          scanRoots: [],
+          platform: 'win32',
+        }),
+      ).toEqual([])
     } finally {
       setProfileOverride(undefined)
     }
@@ -332,10 +352,202 @@ describe('manual override', () => {
   it('ignores a module-level override pointing at nothing', () => {
     setProfileOverride(join(root, 'missing'))
     try {
-      const profiles = listDoubaoProfiles({ appDataBases: [], processCommandLines: () => [] })
-      expect(profiles.some(entry => entry.source === 'manual')).toBe(false)
+      const profiles = listDoubaoProfiles({
+        appDataBases: [],
+        processCommandLines: () => [],
+        scanRoots: [],
+        platform: 'win32',
+      })
+      expect(profiles.some((entry) => entry.source === 'manual')).toBe(false)
     } finally {
       setProfileOverride(undefined)
     }
+  })
+})
+
+describe('probe caching & invalidation (#42)', () => {
+  it('caches probe results within TTL so repeated turns never re-run PowerShell', () => {
+    const live = makeProfile(join(root, 'd-drive'))
+    const processSpy = vi.fn(() => [`Doubao.exe "--user-data-dir=${live}"`])
+    let clock = 1_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    // Within TTL: served from cache without calling processSpy again
+    clock += PROFILE_CACHE_TTL_MS - 1
+    const second = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(second).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    // After TTL expires: re-probes cleanly
+    clock += 2
+    const third = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(third).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidates cached results immediately when setProfileOverride changes', () => {
+    const live = makeProfile(join(root, 'live'))
+    const manual = makeProfile(join(root, 'manual'))
+    const processSpy = vi.fn(() => [`Doubao.exe "--user-data-dir=${live}"`])
+    const clock = 5_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    setProfileOverride(manual)
+    const second = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(second).toEqual([{ dir: manual, source: 'manual' }])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates cached results when resetProfileProbeCache is called', () => {
+    const live = makeProfile(join(root, 'live'))
+    const processSpy = vi.fn(() => [`Doubao.exe "--user-data-dir=${live}"`])
+    const clock = 10_000
+
+    listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    resetProfileProbeCache()
+    listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(processSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('isolates cache entries across different appDataBases and LOCALAPPDATA values', () => {
+    const profileA = makeProfile(join(root, 'a', 'Doubao'))
+    const profileB = makeProfile(join(root, 'b', 'Doubao'))
+    const clock = 20_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [profileA],
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([{ dir: profileA, source: 'appdata' }])
+
+    const second = listDoubaoProfiles({
+      env: {},
+      appDataBases: [profileB],
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(second).toEqual([{ dir: profileB, source: 'appdata' }])
+
+    const envA = listDoubaoProfiles({
+      env: { LOCALAPPDATA: join(root, 'a') },
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 20,
+    })
+    expect(envA[0]).toEqual({ dir: profileA, source: 'appdata' })
+
+    const envB = listDoubaoProfiles({
+      env: { LOCALAPPDATA: join(root, 'b') },
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 30,
+    })
+    expect(envB[0]).toEqual({ dir: profileB, source: 'appdata' })
+  })
+
+  it('caches empty probe results within TTL to prevent repeated PowerShell freezes, and refreshes after TTL', () => {
+    const live = makeProfile(join(root, 'late-start'))
+    let started = false
+    const processSpy = vi.fn(() => (started ? [`Doubao.exe "--user-data-dir=${live}"`] : []))
+    const clock = 30_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    started = true
+    const withinTtl = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(withinTtl).toEqual([])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    const afterTtl = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + PROFILE_CACHE_TTL_MS + 1,
+    })
+    expect(afterTtl).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(2)
   })
 })

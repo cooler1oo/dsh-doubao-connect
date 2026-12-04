@@ -35,7 +35,7 @@ vi.mock('react-dom', () => ({
   createPortal: (children: unknown) => children,
 }))
 
-import { DOUBAO_CATALOG_PATH, type DoubaoCatalogView } from '../src/client/contract.ts'
+import { DOUBAO_CATALOG_PATH, DOUBAO_WRITE_HEADER, type DoubaoCatalogView } from '../src/shared/index.ts'
 import {
   findCatalogModelEntry,
   isDoubaoProviderId,
@@ -155,7 +155,13 @@ describe('DoubaoCatalogStore helpers', () => {
 
     await Promise.all([refreshDoubaoCatalog(true), refreshDoubaoCatalog(true)])
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock).toHaveBeenCalledWith(DOUBAO_CATALOG_PATH)
+    expect(fetchMock).toHaveBeenCalledWith(
+      DOUBAO_CATALOG_PATH,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ [DOUBAO_WRITE_HEADER]: '1' }),
+      }),
+    )
 
     // Subsequent non-forced refresh within cooldown skips network.
     await refreshDoubaoCatalog(false)

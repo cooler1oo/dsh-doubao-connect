@@ -113,16 +113,15 @@ describe('parseToolCalls', () => {
     expect(out.text).toContain('结尾')
   })
 
-  it('extracts array of tool calls, OpenAI function wrapper, and json fence fallback', () => {
+  it('extracts array of tool calls and OpenAI function wrapper from doubao-tool, ignoring ordinary json fences', () => {
     const arrReply = '```doubao-tool\n[{"name":"read_file","arguments":{"path":"a.ts"}},{"type":"function","function":{"name":"write_file","arguments":{"path":"b.ts"}}}]\n```'
     const arrOut = parseToolCalls(arrReply, tools)
     expect(arrOut.calls.map((c) => c.name)).toEqual(['read_file', 'write_file'])
 
     const jsonReply = '??\n```json\n{"name":"read_file","arguments":{"path":"c.ts"}}\n```'
     const jsonOut = parseToolCalls(jsonReply, tools)
-    expect(jsonOut.calls).toHaveLength(1)
-    expect(jsonOut.calls[0].name).toBe('read_file')
-    expect(jsonOut.text).toBe('??')
+    expect(jsonOut.calls).toHaveLength(0)
+    expect(jsonOut.text).toContain('```json')
   })
 
   it('filters undeclared names and arguments with the wrong JSON type', () => {
@@ -164,8 +163,7 @@ describe('taskWorkspaceOperationsToDshCalls', () => {
     expect(result.calls[0]?.name).toBe('write')
     expect(JSON.parse(result.calls[0]!.arguments)).toEqual({ file_path: 'src/example.ts', content: 'export {}' })
   })
-  it('routes task operations into run_code when that is the only declared tool', () => {
-    // PTC turns declare exactly one tool; without this the whole turn is refused.
+  it('does not synthesize conflicting node:fs/promises scripts when only run_code is declared', () => {
     const allowed = [{ type: 'function', function: { name: 'run_code', parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } } } } }]
     const init = taskWorkspaceOperationsToDshCalls({
       operations: [
@@ -173,27 +171,9 @@ describe('taskWorkspaceOperationsToDshCalls', () => {
         { type: 'ensure_file', path: '.sessions/s1/board.md' },
       ],
     }, allowed)
-    expect(init.reason).toBeUndefined()
-    expect(init.calls).toHaveLength(1)
-    expect(init.calls[0]?.name).toBe('run_code')
-    const initArgs = JSON.parse(init.calls[0]!.arguments)
-    expect(initArgs.code).toContain('mkdir')
-    expect(initArgs.code).toContain('.sessions/s1/memory')
-
-    // mode:"append" is how a task turn appends to its own trajectory file; it
-    // must become appendFile, never writeFile, or the log is truncated.
-    const append = taskWorkspaceOperationsToDshCalls({
-      operations: [{ type: 'write_file', path: '.sessions/s1/trajectory.jsonl', mode: 'append', content: '{"role":"assistant"}' }],
-    }, allowed)
-    expect(append.calls).toHaveLength(1)
-    const appendCode = JSON.parse(append.calls[0]!.arguments).code
-    expect(appendCode).toContain('appendFile')
-    expect(appendCode).not.toContain('writeFile(')
-
-    // The same path guard still applies inside the generated program.
-    expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'write_file', path: '../escape', mode: 'replace', content: 'x' }] }, allowed).calls).toEqual([])
+    expect(init.calls).toHaveLength(0)
+    expect(init.reason).toBeDefined()
   })
-
   it('rejects traversal paths, undeclared tools, and unknown operations', () => {
     expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'write_file', path: '../outside', mode: 'replace', content: 'x' }] }, []).calls).toEqual([])
     expect(taskWorkspaceOperationsToDshCalls({ operations: [{ type: 'run_shell', command: 'x' }] }, []).calls).toEqual([])

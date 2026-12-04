@@ -2,7 +2,7 @@
  * Single quota bar: label, remaining figure, progress bar, and reset countdown.
  */
 import type { ReactElement } from 'react'
-import { clampPercent } from './contract.ts'
+import { clampPercent } from '../shared/index.ts'
 import { instantLabel, type CardTranslate } from './card-api.ts'
 
 export interface QuotaBarProps {

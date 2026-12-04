@@ -1,23 +1,31 @@
 /**
- * Shared client-side store for the Doubao model catalog & active trigger mirror.
+ * Shared client-side store for the Doubao model catalog, active trigger mirror,
+ * and hydrated model-selection draft state.
  *
- * Fetches `DOUBAO_CATALOG_PATH` lazily on mount, throttles background refreshes
- * on focus/visibility/interval, and exposes `useSyncExternalStore` hooks so
- * both the Settings checklist and dialog composer controls stay in sync.
+ * Fetches `DOUBAO_CATALOG_PATH` lazily on mount via cached `GET`, throttles
+ * background refreshes on focus/visibility/interval (`GET`), and sends
+ * `POST` with the write header only on explicit user refresh (`force = true`).
+ * Exposes `useSyncExternalStore` hooks so both the Settings card and composer
+ * controls share a single source of truth.
  */
-import { useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   DOUBAO_CATALOG_PATH,
+  DOUBAO_WRITE_HEADER,
+  enabledModelIdsOf,
   type DoubaoCatalogView,
   type DoubaoModelEntry,
-} from './contract.ts'
+} from '../shared/index.ts'
 
 const REFRESH_INTERVAL_MS = 60_000
 const MIN_FOCUS_REFRESH_GAP_MS = 15_000
 
 const listeners = new Set<() => void>()
 let catalogSnapshot: DoubaoCatalogView | undefined
-let inflight: Promise<void> | undefined
+let inflightGet: Promise<void> | undefined
+let inflightPost: Promise<void> | undefined
+let requestSeq = 0
+let appliedSeq = 0
 let lastFetchedAt = 0
 let intervalTimer: ReturnType<typeof setInterval> | undefined
 let listenersAttached = false
@@ -90,31 +98,75 @@ export function resolveClientText(
   return ''
 }
 
-export async function refreshDoubaoCatalog(force = false): Promise<void> {
+function raceWithCallerSignal(task: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) return task
+  if (signal.aborted) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => { resolve() }
+    signal.addEventListener('abort', onAbort, { once: true })
+    void task.finally(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
+export async function refreshDoubaoCatalog(force = false, signal?: AbortSignal): Promise<void> {
   if (typeof fetch !== 'function') return
   const now = Date.now()
-  if (!force && now - lastFetchedAt < MIN_FOCUS_REFRESH_GAP_MS && catalogSnapshot !== undefined) {
-    return
+  if (!force) {
+    if (now - lastFetchedAt < MIN_FOCUS_REFRESH_GAP_MS && catalogSnapshot !== undefined) {
+      return
+    }
+    if (inflightPost !== undefined) return raceWithCallerSignal(inflightPost, signal)
+    if (inflightGet !== undefined) return raceWithCallerSignal(inflightGet, signal)
+  } else if (inflightPost !== undefined) {
+    return raceWithCallerSignal(inflightPost, signal)
   }
-  if (inflight !== undefined) return inflight
-  inflight = (async () => {
+
+  const seq = ++requestSeq
+  const method = force ? 'POST' : 'GET'
+  const headers: Record<string, string> = force
+    ? { accept: 'application/json', [DOUBAO_WRITE_HEADER]: '1' }
+    : { accept: 'application/json' }
+
+  const run = async (): Promise<void> => {
     try {
-      const response = await fetch(DOUBAO_CATALOG_PATH)
+      const response = await fetch(DOUBAO_CATALOG_PATH, {
+        method,
+        credentials: 'same-origin',
+        headers,
+      })
       if (!response.ok) return
       const parsed = (await response.json()) as DoubaoCatalogView
+      if (seq < appliedSeq) return
+      appliedSeq = seq
       catalogSnapshot = parsed
       lastFetchedAt = Date.now()
       emitCatalog()
     } catch {
       /* leave prior snapshot intact on transient errors */
-    } finally {
-      inflight = undefined
     }
-  })()
-  return inflight
+  }
+
+  const task = run().finally(() => {
+    if (force) {
+      if (inflightPost === task) inflightPost = undefined
+    } else if (inflightGet === task) {
+      inflightGet = undefined
+    }
+  })
+
+  if (force) {
+    inflightPost = task
+  } else {
+    inflightGet = task
+  }
+  return raceWithCallerSignal(task, signal)
 }
 
 export function setDoubaoCatalogSnapshot(next: DoubaoCatalogView | undefined): void {
+  appliedSeq = ++requestSeq
   catalogSnapshot = next
   lastFetchedAt = next === undefined ? 0 : Date.now()
   emitCatalog()
@@ -156,7 +208,7 @@ function subscribeCatalog(listener: () => void): () => void {
   listeners.add(listener)
   startPollingIfNeeded()
   if (catalogSnapshot === undefined) {
-    void refreshDoubaoCatalog(true)
+    void refreshDoubaoCatalog(false)
   }
   return () => {
     listeners.delete(listener)
@@ -170,6 +222,119 @@ function getCatalogSnapshot(): DoubaoCatalogView | undefined {
 
 export function useDoubaoCatalog(): DoubaoCatalogView | undefined {
   return useSyncExternalStore(subscribeCatalog, getCatalogSnapshot, getCatalogSnapshot)
+}
+
+export interface DoubaoCatalogDraftState {
+  catalog: DoubaoCatalogView | undefined
+  catalogBusy: boolean
+  models: readonly DoubaoModelEntry[]
+  draft: Set<string> | undefined
+  enabledCount: number
+  dirty: boolean
+  loadCatalog: () => Promise<void>
+  toggle: (id: string) => void
+  selectAll: () => void
+  selectNone: () => void
+  markCommitted: () => void
+}
+
+/**
+ * Shared Settings checklist draft hook backed by `DoubaoCatalogStore`.
+ *
+ * Waits for initial settings hydration (`settingsLoaded`) before locking
+ * `dirtyRef`, preventing `/catalog` resolving before `/__save` from falsely
+ * marking the unhydrated draft dirty.
+ */
+export function useDoubaoCatalogDraft(options: {
+  configured: unknown
+  settingsLoaded: boolean
+  mountedRef: { current: boolean }
+  unmountSignal: () => AbortSignal | undefined
+  onDraftMutated: () => void
+}): DoubaoCatalogDraftState {
+  const { configured, settingsLoaded, mountedRef, unmountSignal, onDraftMutated } = options
+  const catalog = useDoubaoCatalog()
+  const [catalogBusy, setCatalogBusy] = useState(false)
+  const [draft, setDraft] = useState<Set<string> | undefined>(undefined)
+  const models: readonly DoubaoModelEntry[] = catalog?.models ?? []
+  const hydratedRef = useRef(false)
+  const userEditedRef = useRef(false)
+
+  const dirty = useMemo(() => {
+    if (!settingsLoaded || !hydratedRef.current || draft === undefined) return false
+    const savedIds = enabledModelIdsOf(configured)
+    const base = new Set(savedIds ?? models.map((model) => model.id))
+    if (base.size !== draft.size) return true
+    for (const id of base) if (!draft.has(id)) return true
+    return false
+  }, [settingsLoaded, draft, configured, models])
+
+  const dirtyRef = useRef(false)
+  dirtyRef.current = hydratedRef.current && userEditedRef.current && dirty
+
+  useEffect(() => {
+    if (!settingsLoaded) return
+    const nextModels = catalog?.models
+    if (nextModels === undefined || nextModels.length === 0) {
+      if (!dirtyRef.current) setDraft(undefined)
+      return
+    }
+    if (dirtyRef.current) return
+    hydratedRef.current = true
+    const savedIds = enabledModelIdsOf(configured)
+    setDraft(new Set(savedIds ?? nextModels.map((model) => model.id)))
+  }, [catalog, configured, settingsLoaded])
+
+  const loadCatalog = useCallback(async (): Promise<void> => {
+    setCatalogBusy(true)
+    try {
+      await refreshDoubaoCatalog(true, unmountSignal())
+    } finally {
+      if (mountedRef.current) setCatalogBusy(false)
+    }
+  }, [mountedRef, unmountSignal])
+
+  const toggle = useCallback((id: string): void => {
+    userEditedRef.current = true
+    setDraft((current) => {
+      const next = new Set(current ?? [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    onDraftMutated()
+  }, [onDraftMutated])
+
+  const selectAll = useCallback((): void => {
+    userEditedRef.current = true
+    setDraft(new Set(models.map((model) => model.id)))
+    onDraftMutated()
+  }, [models, onDraftMutated])
+
+  const selectNone = useCallback((): void => {
+    userEditedRef.current = true
+    setDraft(new Set())
+    onDraftMutated()
+  }, [onDraftMutated])
+
+  const markCommitted = useCallback((): void => {
+    userEditedRef.current = false
+    dirtyRef.current = false
+  }, [])
+
+  return {
+    catalog,
+    catalogBusy,
+    models,
+    draft,
+    enabledCount: draft === undefined ? 0 : draft.size,
+    dirty,
+    loadCatalog,
+    toggle,
+    selectAll,
+    selectNone,
+    markCommitted,
+  }
 }
 
 export function recordObservedTriggerModel(
@@ -189,27 +354,32 @@ export function getObservedTriggerModel(
   return triggerBySession.get(sessionId ?? '__default__')
 }
 
+function subscribeTrigger(listener: () => void): () => void {
+  triggerListeners.add(listener)
+  return () => {
+    triggerListeners.delete(listener)
+  }
+}
+
 export function resetCatalogStoreForTests(): void {
+  listeners.clear()
+  triggerListeners.clear()
+  stopPollingIfUnused()
+  listenersAttached = false
   catalogSnapshot = undefined
   lastFetchedAt = 0
-  inflight = undefined
+  inflightGet = undefined
+  inflightPost = undefined
+  requestSeq = 0
+  appliedSeq = 0
   triggerBySession.clear()
-  if (intervalTimer !== undefined) {
-    clearInterval(intervalTimer)
-    intervalTimer = undefined
-  }
 }
 
 export function useObservedTriggerModel(
   sessionId: string | undefined,
 ): ObservedModelSelection | undefined {
   return useSyncExternalStore(
-    (listener) => {
-      triggerListeners.add(listener)
-      return () => {
-        triggerListeners.delete(listener)
-      }
-    },
+    subscribeTrigger,
     () => getObservedTriggerModel(sessionId),
     () => getObservedTriggerModel(sessionId),
   )

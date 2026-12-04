@@ -6,18 +6,15 @@
  */
 import {
   DOUBAO_AUTH_PATH,
-  DOUBAO_CATALOG_PATH,
   DOUBAO_QUOTA_PATH,
   DOUBAO_SAVE_PATH,
   DOUBAO_STATS_PATH,
+  DOUBAO_WRITE_HEADER,
   formatCountdown,
-} from './contract.ts'
-import type {
-  DoubaoAuthView,
-  DoubaoCatalogView,
-  DoubaoQuotaView,
-  DoubaoStatsView,
-} from './contract.ts'
+  type DoubaoAuthView,
+  type DoubaoQuotaView,
+  type DoubaoStatsView,
+} from '../shared/index.ts'
 import type { DoubaoCardKey } from './locales.ts'
 
 export type CardTranslate = (key: DoubaoCardKey, vars?: Record<string, string | number>) => string
@@ -26,7 +23,7 @@ export type CardTranslate = (key: DoubaoCardKey, vars?: Record<string, string | 
  * Header every write carries so cross-site pages cannot trigger writes without
  * a CORS preflight (which the loopback routes never approve).
  */
-export const WRITE_HEADERS = { 'x-dsh-doubao-write': '1' } as const
+export const WRITE_HEADERS = { [DOUBAO_WRITE_HEADER]: '1' } as const
 
 async function readQuotaResponse(response: Response): Promise<DoubaoQuotaView> {
   if (!response.ok) {
@@ -59,17 +56,6 @@ export async function refreshQuota(signal?: AbortSignal): Promise<DoubaoQuotaVie
   return readQuotaResponse(response)
 }
 
-export async function fetchCatalog(signal: AbortSignal): Promise<DoubaoCatalogView | undefined> {
-  const response = await fetch(DOUBAO_CATALOG_PATH, {
-    method: 'POST',
-    credentials: 'same-origin',
-    signal,
-    headers: { accept: 'application/json', ...WRITE_HEADERS },
-  })
-  if (!response.ok) return undefined
-  return (await response.json()) as DoubaoCatalogView
-}
-
 export async function fetchStats(signal?: AbortSignal): Promise<DoubaoStatsView | undefined> {
   const response = await fetch(DOUBAO_STATS_PATH, {
     method: 'GET',
@@ -81,8 +67,9 @@ export async function fetchStats(signal?: AbortSignal): Promise<DoubaoStatsView 
   return (await response.json()) as DoubaoStatsView
 }
 
-export async function resetStatsRequest(): Promise<DoubaoStatsView | undefined> {
+export async function resetStatsRequest(signal?: AbortSignal): Promise<DoubaoStatsView | undefined> {
   const response = await fetch(DOUBAO_STATS_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', accept: 'application/json', ...WRITE_HEADERS },
@@ -92,17 +79,18 @@ export async function resetStatsRequest(): Promise<DoubaoStatsView | undefined> 
   return (await response.json()) as DoubaoStatsView
 }
 
-export async function fetchStoredSettings(): Promise<unknown> {
-  const response = await fetch(DOUBAO_SAVE_PATH, { method: 'GET' })
+export async function fetchStoredSettings(signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch(DOUBAO_SAVE_PATH, { method: 'GET', ...(signal === undefined ? {} : { signal }) })
   if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
   const body = await response.json() as { value?: unknown }
   return body.value
 }
 
-export async function persistSettingField(field: string, value: unknown): Promise<unknown> {
+export async function persistSettingField(field: string, value: unknown, signal?: AbortSignal): Promise<unknown> {
   let response: Response
   try {
     response = await fetch(DOUBAO_SAVE_PATH, {
+      ...(signal === undefined ? {} : { signal }),
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...WRITE_HEADERS },
       body: JSON.stringify({ field, value }),
@@ -123,8 +111,9 @@ export async function persistSettingField(field: string, value: unknown): Promis
   return detail.value
 }
 
-export async function fetchAuthState(): Promise<DoubaoAuthView> {
+export async function fetchAuthState(signal?: AbortSignal): Promise<DoubaoAuthView> {
   const response = await fetch(DOUBAO_AUTH_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'GET',
     headers: { accept: 'application/json' },
   })
@@ -132,8 +121,9 @@ export async function fetchAuthState(): Promise<DoubaoAuthView> {
   return (await response.json()) as DoubaoAuthView
 }
 
-export async function postAuthLogin(): Promise<DoubaoAuthView> {
+export async function postAuthLogin(signal?: AbortSignal): Promise<DoubaoAuthView> {
   const response = await fetch(DOUBAO_AUTH_PATH, {
+    ...(signal === undefined ? {} : { signal }),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...WRITE_HEADERS },
     body: JSON.stringify({ action: 'login' }),
@@ -141,8 +131,8 @@ export async function postAuthLogin(): Promise<DoubaoAuthView> {
   const detail = await response.json().catch(
     () => ({ error: `HTTP ${String(response.status)}` }),
   ) as DoubaoAuthView & { error?: unknown }
-  if (!response.ok || detail.ok !== true) {
-    throw new Error(String(detail.error ?? `HTTP ${String(response.status)}`))
+  if (!response.ok) {
+    throw new Error(String(detail.error ?? detail.detail ?? `HTTP ${String(response.status)}`))
   }
   return detail
 }

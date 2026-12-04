@@ -12,8 +12,6 @@ export {
 export {
   DEFAULT_METADATA_JITTER_RANGE_MS,
   TOS_PUT_CONCURRENCY,
-  uploadImage,
   uploadImages,
-  type PendingImage,
   type UploadImageOptions,
 } from './upload-client.ts'

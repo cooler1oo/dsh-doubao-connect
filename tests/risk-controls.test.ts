@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+let testClient = createTestUpstream()
+const streamChat: typeof testClient.streamChat = (prompt, opts) => testClient.streamChat(prompt, opts)
+const riskCircuitRemainingMs = () => testClient.session.riskCircuitRemainingMs()
+const clearRiskCircuit = () => { testClient.session.clearRiskCircuit(testClient.session.getEpoch()); testClient = createTestUpstream() }
 
 const credentials: DoubaoCredentials = {
   ok: true,
@@ -29,6 +33,7 @@ let directory = ''
 let statePath = ''
 
 beforeEach(() => {
+  testClient = createTestUpstream()
   directory = mkdtempSync(join(tmpdir(), 'doubao-risk-controls-'))
   statePath = join(directory, 'circuit.json')
   process.env.DSH_DOUBAO_CONNECT_BROWSER_RELAY = '0'

@@ -194,13 +194,17 @@ export function resolveChatUsage(input: ResolveChatUsageInput): UsageBreakdown {
   let messagesTokens = 0
   let prefixTokens = 0
   const cachedPrefix = input.cachedPrefixMessages ?? 0
-  const useCachedPrefix = cachedPrefix > 0 && cachedPrefix < messages.length
+  const nonSystemCount = messages.reduce((n, m) => n + (m?.role === 'system' ? 0 : 1), 0)
+  const useCachedPrefix = cachedPrefix > 0 && cachedPrefix < nonSystemCount
+  let seenNonSystem = 0
 
   for (let i = 0; i < messages.length; i += 1) {
-    const msgTokens = estimateMessageTokens(messages[i] ?? {})
+    const msg = messages[i] ?? {}
+    const msgTokens = estimateMessageTokens(msg)
     messagesTokens += msgTokens
-    if (useCachedPrefix && i < cachedPrefix) {
+    if (useCachedPrefix && msg.role !== 'system' && seenNonSystem < cachedPrefix) {
       prefixTokens += msgTokens
+      seenNonSystem += 1
     }
   }
 

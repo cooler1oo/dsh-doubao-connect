@@ -16,11 +16,10 @@ import type { DoubaoStatsTracker } from '../../domain/stats/index.ts'
 import type { TokenizableToolCall, UsageBreakdown } from '../../domain/tokens/index.ts'
 import type { EmulatedToolCall, InboundTool } from '../../domain/tools/index.ts'
 import type { DoubaoAttachment, DoubaoChatResult, DoubaoImage, InlineImage } from '../../domain/wire/index.ts'
-import type { AccountSession, AccountSessionProvider, DoubaoCredentials } from '../../infra/account/index.ts'
+import type { AccountSessionProvider } from '../../infra/account/index.ts'
 import type { DoubaoQuota, FetchQuotaOptions } from '../../infra/quota/index.ts'
 import type { UploadImageOptions } from '../../infra/upload/index.ts'
 import type { UpstreamTransport } from '../../infra/upstream/index.ts'
-import type { PendingImage } from './image-local.ts'
 
 export interface InboundChatMessage {
   role?: string
@@ -39,17 +38,19 @@ export interface InboundChatRequest {
   tools?: InboundTool[]
 }
 
-export interface TurnStreamCallbacks {
-  onThinking?: (delta: string) => void
-  onText?: (delta: string) => void
-}
+export type TurnEvent =
+  | { type: 'activity' }
+  | { type: 'thinking'; delta: string }
+  | { type: 'text'; delta: string }
+  | { type: 'tool_calls'; calls: readonly EmulatedToolCall[] }
+  | { type: 'finish'; finishReason: 'stop' | 'tool_calls'; usage: UsageBreakdown; modelId: string }
 
 export interface TurnExecuteInput {
   request: InboundChatRequest
   hostSessionId?: string
   purpose?: string
   signal?: AbortSignal
-  callbacks?: TurnStreamCallbacks
+  onEvent?: (event: TurnEvent) => void
 }
 
 export interface TurnExecuteResult {
@@ -67,11 +68,6 @@ export interface TurnExecuteResult {
   raw: DoubaoChatResult
 }
 
-export type UploadImageFn = (
-  image: PendingImage,
-  options: { credentials: DoubaoCredentials; signal?: AbortSignal; session?: AccountSession },
-) => Promise<DoubaoAttachment>
-
 export type UploadImagesFn = (
   images: readonly InlineImage[],
   options: UploadImageOptions,
@@ -82,11 +78,9 @@ export interface TurnExecutorDeps {
   sessions: ConversationStore
   stats: DoubaoStatsTracker
   transport: UpstreamTransport
-  resolveCredentials?: () => DoubaoCredentials
   toolEmulation?: () => boolean
   getLiveModels?: () => readonly DoubaoModelInfo[]
   fetchQuota?: (options?: FetchQuotaOptions) => Promise<DoubaoQuota>
-  uploadImage?: UploadImageFn
   uploadImages?: UploadImagesFn
   imageMarkdownLocal?: (images: readonly DoubaoImage[]) => Promise<string>
 }

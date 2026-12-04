@@ -3,21 +3,19 @@
  * (`src/infra/quota/quota-client.ts`, Spec §2.2 & §4.1).
  *
  *   - Lane C control-plane query: never blocks active Lane A turns.
+ *   - Quota & failure caches live exclusively inside `AccountSession` (epoch-guarded).
+ *   - Routes HTTP through `AccountSession.requestApi()` (private `doubao-http.ts`).
  *   - During an active RiskCircuit cooldown, returns cached quota without
  *     sending any upstream HTTP request unless `force: true` is explicitly set.
- *   - `projectQuotaView()` is the single projection onto `src/shared/`
- *     `DoubaoQuotaView`.
+ *   - Receiving `710022004` immediately opens `RiskCircuit`; quota queries NEVER
+ *     call `clearRiskCircuit()` (ADR-0001 §3).
  *
  * @module dsh-doubao-connect/infra/quota/quota-client
  */
 import type { DoubaoQuotaView, DoubaoQuotaWindowView } from '../../shared/index.ts'
-import { QUOTA_ENDPOINT } from '../../domain/wire/index.ts'
+import { CODE_SESSION_DEAD, QUOTA_ENDPOINT } from '../../domain/wire/index.ts'
 import {
-  buildApiHeaders,
-  buildApiQueryUrl,
-  loadDoubaoCredentials,
-  readAccountFingerprint,
-  type AccountSession,
+  AccountSession,
   type DoubaoCredentials,
 } from '../account/index.ts'
 
@@ -156,21 +154,6 @@ export function evaluateQuotaExhausted(data: RawQuotaData | undefined): boolean 
   return flags.length > 0 && flags.every(Boolean)
 }
 
-function combineSignals(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSignal | undefined {
-  if (a === undefined) return b
-  if (b === undefined) return a
-  const anyFn = (AbortSignal as { any?: (signals: AbortSignal[]) => AbortSignal }).any
-  return typeof anyFn === 'function' ? anyFn([a, b]) : a
-}
-
-const cachedByAccount = new Map<string, DoubaoQuota>()
-const cachedFailureByAccount = new Map<string, { quota: DoubaoQuota; at: number }>()
-
-function rememberFailure(accountId: string, quota: DoubaoQuota, now: number): DoubaoQuota {
-  cachedFailureByAccount.set(accountId, { quota, at: now })
-  return quota
-}
-
 export interface FetchQuotaOptions {
   force?: boolean
   session?: AccountSession
@@ -186,17 +169,13 @@ export interface FetchQuotaOptions {
  */
 export async function fetchQuota(options: FetchQuotaOptions = {}): Promise<DoubaoQuota> {
   const now = Date.now()
-  const session = options.session
-  const accountId = session?.accountId ?? 'primary'
+  const session = options.session ?? new AccountSession()
   const useCache = options.credentials === undefined
+  const capturedEpoch = session.getEpoch()
 
-  const cached = cachedByAccount.get(accountId)
-  const cachedFailure = cachedFailureByAccount.get(accountId)
-
-  // During RiskCircuit cooldown, return cached quota without hitting upstream
-  // unless the caller explicitly passed `force: true` (e.g., `doctor --force`).
-  if (session !== undefined && session.isRiskCircuitOpen() && !options.force) {
-    if (cached !== undefined) return cached
+  if (session.isRiskCircuitOpen() && !options.force) {
+    const staleCached = useCache ? session.getQuotaCache<DoubaoQuota>(Infinity) : undefined
+    if (staleCached !== undefined) return staleCached
     const remainingMin = Math.max(1, Math.ceil(session.riskCircuitRemainingMs() / 60_000))
     return {
       exhausted: false,
@@ -206,21 +185,19 @@ export async function fetchQuota(options: FetchQuotaOptions = {}): Promise<Douba
     }
   }
 
-  if (useCache && !options.force && cached !== undefined && now - cached.fetchedAt < QUOTA_TTL_MS) {
-    return cached
+  if (useCache && !options.force) {
+    const cached = session.getQuotaCache<DoubaoQuota>(QUOTA_TTL_MS)
+    if (cached !== undefined) return cached
+    const cachedFailure = session.getQuotaFailureCache<DoubaoQuota>(QUOTA_FAILURE_TTL_MS)
+    if (cachedFailure !== undefined) return cachedFailure
   }
-  if (
-    useCache
-    && !options.force
-    && cachedFailure !== undefined
-    && now - cachedFailure.at < QUOTA_FAILURE_TTL_MS
-  ) {
-    return cachedFailure.quota
-  }
-  const fail = (quota: DoubaoQuota): DoubaoQuota =>
-    (useCache ? rememberFailure(accountId, quota, now) : quota)
 
-  const credentials = options.credentials ?? (session !== undefined ? session.getCredentials() : loadDoubaoCredentials())
+  const fail = (quota: DoubaoQuota): DoubaoQuota => {
+    if (useCache) session.setQuotaFailureCache(capturedEpoch, quota)
+    return quota
+  }
+
+  const credentials = options.credentials ?? session.getCredentials()
   if (!credentials.ok) {
     return fail({
       exhausted: false,
@@ -231,65 +208,47 @@ export async function fetchQuota(options: FetchQuotaOptions = {}): Promise<Douba
   }
 
   try {
-    const capturedEpoch = session?.getEpoch()
-    const msToken = credentials.pairs.get('msToken')
-    const url = session !== undefined
-      ? session.buildApiQueryUrl(QUOTA_ENDPOINT, msToken)
-      : buildApiQueryUrl(QUOTA_ENDPOINT, readAccountFingerprint(), msToken)
-    const headers = session !== undefined
-      ? session.buildApiHeaders({ 'content-type': 'application/json' }, options.credentials)
-      : buildApiHeaders({
-          fingerprint: readAccountFingerprint(),
-          cookieHeader: credentials.header,
-          extra: { 'content-type': 'application/json' },
-        })
-
-    const timeoutSignal = typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(QUOTA_REQUEST_TIMEOUT_MS)
-      : undefined
-    const signal = combineSignals(options.signal, timeoutSignal)
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ product_line: 'membership' }),
-      ...(signal === undefined ? {} : { signal }),
-    })
-    if (session !== undefined && capturedEpoch !== undefined) {
-      session.absorbSetCookies(capturedEpoch, response.headers)
-    }
-    if (!response.ok) {
-      const error = response.status === 401 || response.status === 403
-        ? `HTTP ${response.status} (session rejected)`
-        : `HTTP ${response.status}`
-      return fail({ exhausted: false, windows: [], fetchedAt: now, error })
-    }
-    const payload = (await response.json()) as {
+    const res = await session.requestApi<{
       code?: unknown
       msg?: unknown
       message?: unknown
       data?: RawQuotaData | null
-    }
-    if (typeof payload.code === 'number' && payload.code !== 0) {
-      const msg = typeof payload.msg === 'string' && payload.msg !== ''
-        ? payload.msg
-        : typeof payload.message === 'string'
-          ? payload.message
-          : ''
-      const error = payload.code === 710012001
-        ? `Doubao session rejected (710012001)${msg ? `: ${msg}` : ''}`
-        : payload.code === 710022004
-          ? `Doubao risk challenge (710022004)${msg ? `: ${msg}` : ''}`
-          : `Doubao quota error ${payload.code}${msg ? `: ${msg}` : ''}`
+    }>({
+      endpoint: QUOTA_ENDPOINT,
+      method: 'POST',
+      body: { product_line: 'membership' },
+      ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+      capturedEpoch,
+      timeoutMs: QUOTA_REQUEST_TIMEOUT_MS,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      respectRiskCircuit: false,
+      invalidateOnAuthFailure: false,
+    })
+
+    if (res.riskTriggered) {
+      const error = `Doubao risk challenge (710022004)${res.businessMessage ? `: ${res.businessMessage}` : ''}`
       return fail({ exhausted: false, windows: [], fetchedAt: now, error })
     }
-    if (payload.data === undefined || payload.data === null || typeof payload.data !== 'object') {
+    if (!res.ok) {
+      const error = res.httpStatus === 401 || res.httpStatus === 403
+        ? `HTTP ${res.httpStatus} (session rejected)`
+        : res.businessCode === CODE_SESSION_DEAD
+          ? `Doubao session rejected (710012001)${res.businessMessage ? `: ${res.businessMessage}` : ''}`
+          : `HTTP ${res.httpStatus}`
+      return fail({ exhausted: false, windows: [], fetchedAt: now, error })
+    }
+    if (res.businessCode !== undefined && res.businessCode !== 0) {
+      const error = res.businessCode === CODE_SESSION_DEAD
+        ? `Doubao session rejected (710012001)${res.businessMessage ? `: ${res.businessMessage}` : ''}`
+        : `Doubao quota error ${res.businessCode}${res.businessMessage ? `: ${res.businessMessage}` : ''}`
+      return fail({ exhausted: false, windows: [], fetchedAt: now, error })
+    }
+    const data = res.payload?.data
+    if (data === undefined || data === null || typeof data !== 'object') {
       return fail({ exhausted: false, windows: [], fetchedAt: now, error: 'Doubao quota response missing data' })
     }
 
-    const sections = [
-      payload.data.window_limit_section,
-      payload.data.incentive_quota_section,
-    ]
+    const sections = [data.window_limit_section, data.incentive_quota_section]
     const windows: QuotaWindow[] = []
     for (const section of sections) {
       for (const group of section?.window_limit_groups ?? []) {
@@ -301,35 +260,23 @@ export async function fetchQuota(options: FetchQuotaOptions = {}): Promise<Douba
     }
 
     const quota: DoubaoQuota = {
-      exhausted: evaluateQuotaExhausted(payload.data),
+      exhausted: evaluateQuotaExhausted(data),
       windows,
       fetchedAt: now,
     }
-    const plan = payload.data.current_subscription?.display?.short_name
+    const plan = data.current_subscription?.display?.short_name
     if (plan) quota.plan = plan
-    if (payload.data.member_info?.hasActiveSubscription !== undefined) {
-      quota.planActive = payload.data.member_info.hasActiveSubscription
+    if (data.member_info?.hasActiveSubscription !== undefined) {
+      quota.planActive = data.member_info.hasActiveSubscription
     }
 
     if (useCache) {
-      cachedByAccount.set(accountId, quota)
-      cachedFailureByAccount.delete(accountId)
+      session.setQuotaCache(capturedEpoch, quota)
     }
     return quota
   } catch (error) {
     return fail({ exhausted: false, windows: [], fetchedAt: now, error: (error as Error).message })
   }
-}
-
-/** Drop cached quota readings so the next call hits the server. */
-export function invalidateQuotaCache(accountId?: string): void {
-  if (accountId !== undefined) {
-    cachedByAccount.delete(accountId)
-    cachedFailureByAccount.delete(accountId)
-    return
-  }
-  cachedByAccount.clear()
-  cachedFailureByAccount.clear()
 }
 
 export function findWindow(quota: DoubaoQuota, type: QuotaWindowType): QuotaWindow | undefined {

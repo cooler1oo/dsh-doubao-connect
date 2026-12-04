@@ -9,6 +9,7 @@ import type { EmulatedToolCall, InboundTool } from '../tools/index.ts'
 import type { DoubaoContextWindowUsageView } from '../../shared/index.ts'
 
 export const CHAT_ENDPOINT = 'https://www.doubao.com/chat/completion'
+export const CHAT_STOP_ENDPOINT = 'https://www.doubao.com/chat/stop'
 export const QUOTA_ENDPOINT =
   'https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/'
 export const ACCOUNT_ENDPOINT = 'https://www.doubao.com/passport/account/info/v2/'

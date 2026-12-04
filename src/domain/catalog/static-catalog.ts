@@ -1,8 +1,8 @@
+import type { DoubaoModelEntry, DoubaoRateTag } from '../../shared/index.ts'
 /**
  * Static Doubao model catalog constants, protocol enums, and domain types.
  *
- * Pure domain module: zero Node I/O. Any disk overlay (such as `image-models.json`)
- * is read in `src/infra/discovery/` and injected into `ModelRegistry`.
+ * Pure domain module: zero Node I/O.
  *
  * @module dsh-doubao-connect/domain/catalog/static-catalog
  */
@@ -66,7 +66,7 @@ export const CREATION_BLOCK_TYPE = 2074
 /** DSH-side capability alias for Seedream image generation (`input_skill: imageGen`). */
 export const DOUBAO_IMAGE_MODEL_ID = 'image-gen'
 
-/** Default display name for the image-gen alias when no disk overlay is injected. */
+/** Default display name for the image-gen alias. */
 export const DEFAULT_IMAGE_MODEL_NAME = '豆包 生图（Seedream 5.5）'
 
 /** The chat model a skill turn rides on: the app's own default. */
@@ -115,15 +115,8 @@ export interface DiscoveredDoubaoModel {
   reasoning: boolean
 }
 
-/** One catalog entry as the settings card checklist consumes it. */
-export interface DoubaoCatalogEntry {
-  id: string
-  name: string
-  badge: string | null
-  rate: DoubaoModelRate | null
-  reasoningLevels: Array<{ id: string; name: string; level: number; verified: boolean }>
-  isNew: boolean
-}
+/** One catalog entry as the settings card checklist consumes it (canonical type in `src/shared/views.ts`). */
+export type DoubaoCatalogEntry = DoubaoModelEntry
 
 /** Entries that exist in the desktop app but are deliberately withheld. */
 export const DOUBAO_UNAVAILABLE_MODELS: readonly { id: string; name: string; reason: string }[] = [
@@ -134,7 +127,7 @@ export const DOUBAO_UNAVAILABLE_MODELS: readonly { id: string; name: string; rea
 export const DOUBAO_DEFAULT_MODEL_ID = '0'
 
 /** Models measured to never think, regardless of menu declaration. */
-export const NO_THINKING_MODEL_IDS: ReadonlySet<string> = new Set(['0'])
+export const NO_THINKING_MODEL_IDS: ReadonlySet<string> = new Set(['0', DOUBAO_IMAGE_MODEL_ID])
 
 /** Whether a model can think, by measurement rather than menu declaration. */
 export function supportsReasoning(id: string): boolean {
@@ -153,7 +146,7 @@ export function isImageModelId(id: string | undefined): boolean {
   return normalised === DOUBAO_IMAGE_MODEL_ID || normalised.endsWith(`/${DOUBAO_IMAGE_MODEL_ID}`)
 }
 
-/** Build the static fallback catalog with an optional image-gen label overlay. */
+/** Build the static fallback catalog with an optional image-gen label override. */
 export function buildStaticModels(imageModelName: string = DEFAULT_IMAGE_MODEL_NAME): readonly DoubaoModelInfo[] {
   return [
     { id: '0', name: '豆包 快速', reasoning: false },
@@ -161,7 +154,7 @@ export function buildStaticModels(imageModelName: string = DEFAULT_IMAGE_MODEL_N
     { id: 'seed-lite-7b', name: '豆包 2.1 Lite', badge: '工作任务', reasoning: true, taskMode: true },
     { id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true },
     { id: '9', name: '自动', badge: '工作任务', reasoning: true, taskMode: true },
-    { id: DOUBAO_IMAGE_MODEL_ID, name: imageModelName, reasoning: true },
+    { id: DOUBAO_IMAGE_MODEL_ID, name: imageModelName, reasoning: false },
   ]
 }
 

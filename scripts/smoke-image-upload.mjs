@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const srcMod = (rel) => pathToFileURL(join(ROOT, 'src', rel)).href
 const { loadDoubaoCredentials } = await import(srcMod('infra/account/index.ts'))
-const { uploadImage } = await import(srcMod('infra/upload/index.ts'))
+const { uploadImages } = await import(srcMod('infra/upload/index.ts'))
 const { parseInlineDataUrl: parseDataUrl } = await import(srcMod('domain/wire/index.ts'))
 const { buildChatBody, streamChat } = await import(srcMod('infra/upstream/index.ts'))
 
@@ -70,7 +70,7 @@ if (!credentials.ok) {
 const startedAt = Date.now()
 let attachment
 try {
-  attachment = await uploadImage({ bytes, mime, name }, { credentials })
+  [attachment] = await uploadImages([{ bytes, mime, name }], { credentials })
 } catch (error) {
   console.error('上传失败：' + error.message)
   console.error('  （四步链路里哪一步失败，名字就在括号里；HTTP 状态与响应片段也在上面）')

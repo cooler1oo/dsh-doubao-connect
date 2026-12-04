@@ -17,5 +17,4 @@ export {
 export {
   isTaskBookkeeping,
   taskWorkspaceOperationsToDshCalls,
-  unsupportedLocalTaskResult,
 } from './workspace-bridge.ts'

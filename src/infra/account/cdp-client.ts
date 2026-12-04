@@ -21,6 +21,16 @@ import { fingerprintFromRequest, type WebFingerprint } from './fingerprint.ts'
 
 export const LOGIN_URL = 'https://www.doubao.com/chat/'
 export const DEFAULT_DEBUG_PORT = 9333
+export const TASKKILL_TIMEOUT_MS = 5_000
+
+/**
+ * Resolve an absolute System32 executable path from `SystemRoot` (or `windir`,
+ * defaulting to `C:\Windows`) to prevent PATH hijacking on Windows.
+ */
+export function resolveSystem32Binary(binaryName: string, env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot?.trim() || env.windir?.trim() || 'C:\\Windows'
+  return win32.join(root, 'System32', binaryName)
+}
 
 /** Minimal CDP cookie shape — only the fields this module reads. */
 export interface CdpCookie {
@@ -88,8 +98,19 @@ export function browserCandidates(env: NodeJS.ProcessEnv = process.env): string[
   return out
 }
 
-function registryBrowserLookup(): string | undefined {
-  if (process.platform !== 'win32') return undefined
+export interface FindBrowserDeps {
+  platform?: string
+  env?: NodeJS.ProcessEnv
+  existsFn?: (path: string) => boolean
+  spawnSyncFn?: typeof spawnSync
+}
+
+function registryBrowserLookup(deps: FindBrowserDeps = {}): string | undefined {
+  const platform = deps.platform ?? process.platform
+  if (platform !== 'win32') return undefined
+  const run = deps.spawnSyncFn ?? spawnSync
+  const exists = deps.existsFn ?? existsSync
+  const regExe = resolveSystem32Binary('reg.exe', deps.env)
   const keys = [
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
@@ -98,7 +119,7 @@ function registryBrowserLookup(): string | undefined {
   ]
   for (const key of keys) {
     try {
-      const res = spawnSync('reg', ['query', key, '/ve'], {
+      const res = run(regExe, ['query', key, '/ve'], {
         encoding: 'utf8',
         timeout: 1500,
         windowsHide: true,
@@ -108,7 +129,7 @@ function registryBrowserLookup(): string | undefined {
         const match = /REG_(?:SZ|EXPAND_SZ)\s+(.+)$/i.exec(line.trim())
         if (!match) continue
         const candidate = match[1]!.trim().replace(/^"|"$/g, '')
-        if (candidate !== '' && existsSync(candidate)) return candidate
+        if (candidate !== '' && exists(candidate)) return candidate
       }
     } catch {
       /* ignore missing registry entries */
@@ -118,11 +139,12 @@ function registryBrowserLookup(): string | undefined {
 }
 
 /** Find an installed Chromium binary, or undefined. */
-export function findBrowser(): string | undefined {
-  for (const candidate of browserCandidates()) {
-    if (existsSync(candidate)) return candidate
+export function findBrowser(deps: FindBrowserDeps = {}): string | undefined {
+  const exists = deps.existsFn ?? existsSync
+  for (const candidate of browserCandidates(deps.env)) {
+    if (exists(candidate)) return candidate
   }
-  return registryBrowserLookup()
+  return registryBrowserLookup(deps)
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -158,11 +180,7 @@ export async function probeDevtools(port: number): Promise<string | undefined> {
 }
 
 /** Poll `http://127.0.0.1:<port>/json/version` until it answers or the browser exits. */
-export async function waitForDevtools(
-  port: number,
-  deadline: number,
-  isChildExited: () => boolean,
-): Promise<{ wsUrl: string; port: number; attachedExisting: boolean } | undefined> {
+export async function waitForDevtools(port: number, deadline: number, isChildExited: () => boolean): Promise<{ wsUrl: string; port: number; attachedExisting: boolean } | undefined> {
   while (Date.now() < deadline) {
     const wsUrl = await probeDevtools(port)
     if (wsUrl !== undefined) return { wsUrl, port, attachedExisting: false }
@@ -184,26 +202,33 @@ export function openSocket(url: string): SocketLike | undefined {
 }
 
 /** Run a single CDP command and return its `result` payload. */
-export async function cdpCommand(
-  wsUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-  timeoutMs = 15_000,
-): Promise<Record<string, unknown>> {
+export async function cdpCommand(wsUrl: string, method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<Record<string, unknown>> {
   const socket = openSocket(wsUrl)
   if (socket === undefined) throw new Error('this Node build has no global WebSocket')
   return await new Promise<Record<string, unknown>>((resolve, reject) => {
+    let settled = false
+    const finish = (run: () => void, closeSocket = false): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (closeSocket) { try { socket.close() } catch { /* already closing */ } }
+      run()
+    }
     const timer = setTimeout(() => {
-      try { socket.close() } catch { /* already closing */ }
-      reject(new Error(`CDP timeout while running ${method}`))
+      finish(() => reject(new Error(`CDP timeout while running ${method}`)), true)
     }, timeoutMs)
 
     socket.addEventListener('open', () => {
-      socket.send(JSON.stringify({ id: 1, method, params }))
+      if (settled) return
+      try { socket.send(JSON.stringify({ id: 1, method, params })) } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))), true)
+      }
     })
     socket.addEventListener('error', () => {
-      clearTimeout(timer)
-      reject(new Error('CDP socket error'))
+      finish(() => reject(new Error('CDP socket error')), true)
+    })
+    socket.addEventListener('close', () => {
+      finish(() => reject(new Error(`CDP socket closed while running ${method}`)))
     })
     socket.addEventListener('message', (event: unknown) => {
       const data = (event as { data?: unknown }).data
@@ -215,13 +240,12 @@ export async function cdpCommand(
         return
       }
       if (message.id !== 1) return
-      clearTimeout(timer)
-      try { socket.close() } catch { /* already closed */ }
       if (message.error !== undefined) {
-        reject(new Error(String(message.error.message ?? 'CDP error')))
+        const errMsg = String(message.error.message ?? 'CDP error')
+        finish(() => reject(new Error(errMsg)), true)
         return
       }
-      resolve(message.result ?? {})
+      finish(() => resolve(message.result ?? {}), true)
     })
   })
 }
@@ -251,10 +275,12 @@ export async function chatTarget(port: number): Promise<string | undefined> {
   }
 }
 
-export async function waitForChatTarget(port: number, deadline: number): Promise<string | undefined> {
+export async function waitForChatTarget(port: number, deadline: number, isChildExited?: () => boolean): Promise<string | undefined> {
   while (Date.now() < deadline) {
+    if (isChildExited?.()) return undefined
     const socketUrl = await chatTarget(port)
     if (socketUrl !== undefined) return socketUrl
+    if (isChildExited?.()) return undefined
     await sleep(400)
   }
   return undefined
@@ -269,10 +295,21 @@ export async function clearCdpCookiesAndReload(wsUrl: string, port: number): Pro
 }
 
 /** Kill a spawned browser including its renderer children. */
-export function terminateBrowser(child: ChildProcess): void {
+export function terminateBrowser(child: Pick<ChildProcess, 'pid' | 'kill'>, deps?: { platform?: string; env?: NodeJS.ProcessEnv; spawnSyncFn?: typeof spawnSync; timeoutMs?: number }): void {
   if (child.pid === undefined) return
+  const platform = deps?.platform ?? process.platform
+  const run = deps?.spawnSyncFn ?? spawnSync
   try {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    if (platform === 'win32') {
+      const taskkillExe = resolveSystem32Binary('taskkill.exe', deps?.env)
+      run(taskkillExe, ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: deps?.timeoutMs ?? TASKKILL_TIMEOUT_MS,
+      })
+    } else {
+      child.kill('SIGTERM')
+    }
   } catch {
     try { child.kill() } catch { /* gone already */ }
   }
@@ -292,16 +329,23 @@ export async function readFingerprintViaCdp(wsUrl: string, deadline: number): Pr
   const socket = openSocket(wsUrl)
   if (socket === undefined) throw new Error('this Node build has no global WebSocket')
   let id = 0
-  const call = (method: string, params: Record<string, unknown> = {}): void => {
-    id += 1
-    socket.send(JSON.stringify({ id, method, params }))
-  }
   return await new Promise<WebFingerprint>((resolve, reject) => {
     let settled = false
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined
+    const call = (method: string, params: Record<string, unknown> = {}): void => {
+      id += 1
+      try { socket.send(JSON.stringify({ id, method, params })) } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))))
+      }
+    }
     const finish = (run: () => void): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (reloadTimer !== undefined) {
+        clearTimeout(reloadTimer)
+        reloadTimer = undefined
+      }
       try { socket.close() } catch { /* already closing */ }
       run()
     }
@@ -311,9 +355,15 @@ export async function readFingerprintViaCdp(wsUrl: string, deadline: number): Pr
     socket.addEventListener('error', () => {
       finish(() => reject(new Error('CDP socket error')))
     })
+    socket.addEventListener('close', () => {
+      finish(() => reject(new Error('CDP socket closed before fingerprint capture')))
+    })
     socket.addEventListener('open', () => {
       call('Network.enable')
-      setTimeout(() => { if (!settled) call('Page.reload', { ignoreCache: false }) }, 600)
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined
+        if (!settled) call('Page.reload', { ignoreCache: false })
+      }, 600)
     })
     socket.addEventListener('message', (event: unknown) => {
       const data = (event as { data?: unknown }).data
@@ -337,10 +387,7 @@ export async function readFingerprintViaCdp(wsUrl: string, deadline: number): Pr
 /**
  * Capture WebFingerprint from whatever devtools browser is listening on `port`.
  */
-export async function captureFingerprintFromPort(
-  port: number,
-  timeoutMs = 15_000,
-): Promise<WebFingerprint | undefined> {
+export async function captureFingerprintFromPort(port: number, timeoutMs = 15_000): Promise<WebFingerprint | undefined> {
   try {
     const budget = Math.max(1_000, timeoutMs)
     const wsUrl = await waitForChatTarget(port, Date.now() + Math.min(budget, 5_000))
@@ -348,5 +395,44 @@ export async function captureFingerprintFromPort(
     return await readFingerprintViaCdp(wsUrl, Date.now() + budget)
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Probe session liveness inside the logged-in Doubao browser page context via CDP
+ * `Runtime.evaluate`, reusing the page's own origin, cookies, and identity without
+ * any hardcoded query parameters or bare Node HTTP requests (ADR-0001).
+ */
+export async function verifySessionViaCdp(port: number, timeoutMs = 5_000): Promise<'valid' | 'rejected' | 'unknown'> {
+  try {
+    const budget = Math.max(1_000, timeoutMs)
+    const pageWs = await waitForChatTarget(port, Date.now() + Math.min(budget, 2_500))
+    if (pageWs === undefined) return 'unknown'
+    const expression = `(async () => {
+      try {
+        const res = await fetch('/passport/account/info/v2/', {
+          method: 'GET',
+          credentials: 'include',
+          headers: { accept: 'application/json, text/plain, */*' },
+        });
+        if (res.status === 401 || res.status === 403) return 'rejected';
+        if (!res.ok) return 'unknown';
+        const data = await res.json();
+        return typeof data?.data?.name === 'string' && data.data.name !== '' ? 'valid' : 'rejected';
+      } catch {
+        return 'unknown';
+      }
+    })()`
+    const evalResult = await cdpCommand(
+      pageWs,
+      'Runtime.evaluate',
+      { expression, awaitPromise: true, returnByValue: true },
+      budget,
+    )
+    const value = (evalResult.result as { value?: unknown } | undefined)?.value
+    if (value === 'valid' || value === 'rejected' || value === 'unknown') return value
+    return 'unknown'
+  } catch {
+    return 'unknown'
   }
 }

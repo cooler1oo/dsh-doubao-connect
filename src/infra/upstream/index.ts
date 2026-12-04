@@ -19,22 +19,15 @@ export {
 } from './tool-local-responder.ts'
 
 export {
+  DEFAULT_STREAM_TIMEOUT_GRACE_MS,
+  DEFAULT_TASK_IDLE_TIMEOUT_MS,
   UpstreamTransport,
-  probeAccount,
   type SendTurnOptions,
+  type UpstreamTransportOptions,
 } from './upstream-transport.ts'
 
 export {
-  applyRenewals,
-  buildChatBody,
-  buildGeneralTaskParam,
-  buildHeaders,
-  buildQueryUrl,
-  chat,
-  clearRiskCircuit,
-  invalidateRenewals,
-  riskCircuitRemainingMs,
-  streamChat,
-  taskModeEnabled,
-  type DoubaoBrowserFingerprint,
-} from './default-client.ts'
+  probeAccount,
+  type ProbeAccountOptions,
+  type ProbeAccountResult,
+} from './account-probe.ts'

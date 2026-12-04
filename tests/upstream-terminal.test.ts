@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { classifyDoubaoFailure, DoubaoUpstreamError, isRetryableFailure } from '../src/domain/wire/index.ts'
-import { streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
 import { errorCodeFor } from '../src/domain/wire/index.ts'
 
 const credentials: DoubaoCredentials = {

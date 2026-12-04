@@ -2,6 +2,7 @@
  * Pure domain vision input extraction & validation (Spec §3, ADR-0005).
  *
  *   - Extracts `InlineImage` bitmaps (`png`/`jpeg`/`jpg`/`webp`) BEFORE text budget fitting.
+ *   - Enforces hard limits (>20 images, >10 MiB single image, >42 MiB total) before network calls.
  *   - Decodes `image/svg+xml` <= 32 KiB into UTF-8 `SvgInlineText` injected into the prompt;
  *     rejects oversized SVG with an actionable hint to export PNG/WebP.
  *   - Rejects remote `http(s)` image URLs (anti-SSRF) and unsupported bitmap formats.
@@ -16,6 +17,15 @@ export const IMAGE_ONLY_PLACEHOLDER_TEXT = '请查看这张图片'
 
 /** Maximum decoded UTF-8 byte size for inline SVG source text (32 KiB, ADR-0005). */
 export const SVG_INLINE_MAX_BYTES = 32 * 1024
+
+/** Maximum bitmap `InlineImage` count per turn (ADR-0005, Q4). */
+export const MAX_INLINE_IMAGES = 20
+
+/** Maximum raw byte size of a single `InlineImage` (10 MiB, ADR-0005, Q4). */
+export const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024
+
+/** Maximum total raw byte size across all `InlineImage`s in one turn (42 MiB, ADR-0005, Q4). */
+export const MAX_INLINE_IMAGES_TOTAL_BYTES = 42 * 1024 * 1024
 
 /** Verified bitmap MIME types accepted by Doubao ImageX upload (ADR-0005). */
 export const SUPPORTED_INLINE_IMAGE_MIME_EXT: Readonly<Record<string, string>> = {
@@ -54,6 +64,44 @@ export interface VisionExtractionResult<T> {
 
 const utf8Decoder = new TextDecoder('utf-8')
 const utf8Encoder = new TextEncoder()
+
+/**
+ * Validate `InlineImage` batch limits BEFORE any network request is made.
+ * Rejects >20 images, >10 MiB single image, or >42 MiB total with a local `context_overflow` error.
+ */
+export function assertInlineImagesWithinLimits(images: readonly InlineImage[]): void {
+  if (images.length > MAX_INLINE_IMAGES) {
+    throw new DoubaoUpstreamError(
+      `图片上传失败：单次最多支持 ${MAX_INLINE_IMAGES} 张图片（当前 ${images.length} 张），请减少图片数量后重试。`,
+      undefined,
+      false,
+      { kind: 'context_overflow', local: true },
+    )
+  }
+  let totalBytes = 0
+  for (const image of images) {
+    const size = image.bytes.byteLength
+    if (size > MAX_INLINE_IMAGE_BYTES) {
+      const mib = (size / (1024 * 1024)).toFixed(2)
+      throw new DoubaoUpstreamError(
+        `图片上传失败：单张图片超过 10 MiB 上限（当前 ${mib} MiB），请压缩后重试。`,
+        undefined,
+        false,
+        { kind: 'context_overflow', local: true },
+      )
+    }
+    totalBytes += size
+    if (totalBytes > MAX_INLINE_IMAGES_TOTAL_BYTES) {
+      const mib = (totalBytes / (1024 * 1024)).toFixed(2)
+      throw new DoubaoUpstreamError(
+        `图片上传失败：本次图片总计超过 42 MiB 上限（当前 ${mib} MiB），请压缩或分批发送。`,
+        undefined,
+        false,
+        { kind: 'context_overflow', local: true },
+      )
+    }
+  }
+}
 
 function decodeBase64ToBytes(rawBase64: string): Uint8Array | undefined {
   const compact = rawBase64.replace(/\s+/g, '')
@@ -120,6 +168,7 @@ function formatSvgInlineText(xml: string): string {
  *   - `image/svg+xml` <= 32 KiB is decoded into UTF-8 XML text inside the prompt;
  *     > 32 KiB throws with an actionable PNG/WebP export hint.
  *   - Unsupported bitmap formats (e.g. gif/bmp) are rejected cleanly.
+ *   - >20 images, >10 MiB single image, or >42 MiB total throws locally (`context_overflow`).
  *   - Returned `messages` contain ZERO `image_url` blocks so text budget fitting
  *     never serializes or measures base64 image data.
  */
@@ -162,7 +211,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           '图片上传失败：出于安全限制（防 SSRF），不支持抓取远程 http(s) 图片外链，请使用内联 data URL 上传本地图片。',
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 
@@ -172,7 +221,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           '图片上传失败：无法读取消息里的图片（只支持内联的 data URL 形式），请重新附上图片再发送。',
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 
@@ -184,7 +233,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
             `图片上传失败：SVG 文件超过 32 KiB 上限（当前 ${byteLength} 字节），请先导出为 PNG 或 WebP 后再发送。`,
             undefined,
             false,
-            { local: true },
+            { kind: 'invalid_request', httpStatus: 400, local: true },
           )
         }
         svgTexts.push({ xml, byteLength })
@@ -197,7 +246,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           `图片上传（检查类型）失败：不支持的图片类型 ${parsed.mime}（只支持 png / jpeg / jpg / webp；SVG 文本直读上限 32 KiB）。`,
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 
@@ -208,6 +257,8 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
     if (messageHasImage) imageMessageIndices.add(index)
     normalizedMessages.push({ ...message, content: nextBlocks } as T)
   }
+
+  assertInlineImagesWithinLimits(images)
 
   return {
     messages: normalizedMessages,

@@ -4,10 +4,10 @@
  * @module dsh-doubao-connect/app/turn
  */
 export {
-  collectImages,
+  LOCAL_IMAGE_MAX_BYTES,
+  LOCAL_IMAGE_TIMEOUT_MS,
   imageMarkdownLocal,
-  parseDataUrl,
-  type PendingImage,
+  type ImageLocalDeps,
 } from './image-local.ts'
 
 export {
@@ -15,11 +15,10 @@ export {
   requestOptions,
   type InboundChatMessage,
   type InboundChatRequest,
+  type TurnEvent,
   type TurnExecuteInput,
   type TurnExecuteResult,
   type TurnExecutorDeps,
-  type TurnStreamCallbacks,
-  type UploadImageFn,
   type UploadImagesFn,
 } from './turn-types.ts'
 

@@ -28,16 +28,16 @@ import {
 } from '../../domain/wire/index.ts'
 import {
   AccountSession,
+  FingerprintMissingError,
   SingleAccountSessionProvider,
   type AccountSessionProvider,
-  type DoubaoCredentials,
 } from '../../infra/account/index.ts'
 import { UpstreamTransport } from '../../infra/upstream/index.ts'
 import type { DoubaoModelInfo } from '../../domain/catalog/index.ts'
+import type { HostBridge } from '../host-bridge.ts'
 import {
   TurnExecutor,
   type InboundChatRequest,
-  type UploadImageFn,
 } from '../turn/index.ts'
 import {
   bearerMatches,
@@ -65,15 +65,15 @@ export interface DoubaoShim {
 }
 
 export interface DoubaoShimOptions {
-  resolveCredentials?: () => DoubaoCredentials
+  hostBridge?: HostBridge
   toolEmulation?: () => boolean
   getLiveModels?: () => readonly DoubaoModelInfo[]
   stats?: DoubaoStatsTracker
   sessionProvider?: AccountSessionProvider
   sessions?: ConversationStore
   transport?: UpstreamTransport
-  uploadImage?: UploadImageFn
   turnExecutor?: TurnExecutor
+  streamIdleTimeoutMs?: number
 }
 
 /** Per-request cancellation and idle-timeout watchdog. */
@@ -135,15 +135,25 @@ function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   })
 }
 
+function isRetryForbidden(error: unknown, kind: DoubaoErrorKind): boolean {
+  if (kind === 'rate_limited') return true
+  if (error instanceof DoubaoUpstreamError && error.local) return true
+  const message = (error as Error)?.message ?? ''
+  return /TaskMode|STREAM_TIMEOUT_CONTROL/i.test(message)
+}
+
 function writeFailure(res: ServerResponse, error: unknown): void {
   if (res.writableEnded || res.destroyed) return
   const kind: DoubaoErrorKind = error instanceof DoubaoUpstreamError
     ? classifyDoubaoFailure(error)
-    : 'network'
+    : error instanceof FingerprintMissingError
+      ? 'fingerprint_missing'
+      : 'network'
   const message = (error as Error)?.message ?? 'Doubao upstream failed'
   const status = KIND_STATUS[kind]
   const retryable = isRetryableFailure(error)
-  if (!res.headersSent) res.setHeader('x-should-retry', retryable ? 'true' : 'false')
+  const shouldRetry = !isRetryForbidden(error, kind) && retryable
+  if (!res.headersSent) res.setHeader('x-should-retry', shouldRetry ? 'true' : 'false')
   writeOpenAIError(res, status, errorCodeFor(kind, retryable), message)
 }
 
@@ -151,23 +161,23 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
   const sessions = options.sessions ?? new ConversationStore()
   const statsTracker = options.stats ?? new DoubaoStatsTracker()
   const sessionProvider = options.sessionProvider
-    ?? new SingleAccountSessionProvider(
-      new AccountSession(
-        options.resolveCredentials === undefined
-          ? {}
-          : { loadCredentials: options.resolveCredentials },
-      ),
-    )
+    ?? new SingleAccountSessionProvider(new AccountSession())
   const transport = options.transport ?? new UpstreamTransport()
   const executor = options.turnExecutor ?? new TurnExecutor({
     sessionProvider,
     sessions,
     stats: statsTracker,
     transport,
-    ...(options.resolveCredentials === undefined ? {} : { resolveCredentials: options.resolveCredentials }),
-    ...(options.toolEmulation === undefined ? {} : { toolEmulation: options.toolEmulation }),
-    ...(options.getLiveModels === undefined ? {} : { getLiveModels: options.getLiveModels }),
-    ...(options.uploadImage === undefined ? {} : { uploadImage: options.uploadImage }),
+    ...(options.toolEmulation !== undefined
+      ? { toolEmulation: options.toolEmulation }
+      : options.hostBridge !== undefined
+        ? { toolEmulation: () => options.hostBridge!.isToolEmulationEnabled() }
+        : {}),
+    ...(options.getLiveModels !== undefined
+      ? { getLiveModels: options.getLiveModels }
+      : options.hostBridge !== undefined
+        ? { getLiveModels: () => options.hostBridge!.getLiveModels() }
+        : {}),
   })
 
   const SHARED_SECRET = randomBytes(32).toString('base64url')
@@ -238,7 +248,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
 
       const hostSessionId = singleHeader(req, SESSION_HEADER)
       const purpose = singleHeader(req, PURPOSE_HEADER)
-      const lifecycle = createRequestLifecycle(res)
+      const lifecycle = createRequestLifecycle(res, options.streamIdleTimeoutMs === undefined ? {} : { idleMs: options.streamIdleTimeoutMs })
 
       if (parsed.stream === false) {
         const turn = await executor.execute({
@@ -246,6 +256,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
           ...(hostSessionId === undefined ? {} : { hostSessionId }),
           ...(purpose === undefined ? {} : { purpose }),
           signal: lifecycle.signal,
+          onEvent: () => { lifecycle.onActivity() },
         })
         writeJson(res, 200, {
           id: `doubao-${turn.completedAt}`,
@@ -257,7 +268,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
             index: 0,
             message: {
               role: 'assistant',
-              content: turn.content === '' ? ' ' : turn.content,
+              content: turn.content === '' && turn.toolCalls.length > 0 ? null : turn.content,
               ...(turn.reasoningText !== undefined && turn.reasoningText !== ''
                 ? { reasoning_content: turn.reasoningText }
                 : {}),
@@ -310,64 +321,59 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
         })
       }
 
+      const ensureRole = (modelId: string): void => {
+        if (roleSent) return
+        sendChunk(modelId, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
+        roleSent = true
+      }
+
       try {
-        const turn = await executor.execute({
+        await executor.execute({
           request: parsed,
           ...(hostSessionId === undefined ? {} : { hostSessionId }),
           ...(purpose === undefined ? {} : { purpose }),
           signal: lifecycle.signal,
-          callbacks: {
-            onThinking: (delta) => {
-              lifecycle.onActivity()
-              if (!roleSent) {
-                sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-                roleSent = true
-              }
-              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { reasoning_content: delta }, finish_reason: null }] })
-            },
-            onText: (delta) => {
-              lifecycle.onActivity()
-              if (!roleSent) {
-                sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-                roleSent = true
-              }
-              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] })
-            },
+          onEvent: (event) => {
+            lifecycle.onActivity()
+            if (event.type === 'activity') return
+            if (event.type === 'thinking') {
+              ensureRole(modelIdForStream)
+              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { reasoning_content: event.delta }, finish_reason: null }] })
+              return
+            }
+            if (event.type === 'text') {
+              ensureRole(modelIdForStream)
+              sendChunk(modelIdForStream, { choices: [{ index: 0, delta: { content: event.delta }, finish_reason: null }] })
+              return
+            }
+            if (event.type === 'tool_calls') {
+              ensureRole(modelIdForStream)
+              event.calls.forEach((call, index) => {
+                sendChunk(modelIdForStream, {
+                  choices: [{
+                    index: 0,
+                    delta: {
+                      tool_calls: [{
+                        index,
+                        id: call.id,
+                        type: 'function',
+                        function: { name: call.name, arguments: call.arguments },
+                      }],
+                    },
+                    finish_reason: null,
+                  }],
+                })
+              })
+              return
+            }
+            ensureSseHeaders()
+            ensureRole(event.modelId)
+            sendChunk(event.modelId, { choices: [{ index: 0, delta: {}, finish_reason: event.finishReason }] })
+            if (parsed.stream_options?.include_usage !== false) {
+              sendChunk(event.modelId, { choices: [], usage: event.usage.openai })
+            }
           },
         })
-
-        ensureSseHeaders()
-        if (!roleSent) {
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })
-          roleSent = true
-        }
-        if (turn.emulate) {
-          const visible = turn.visibleAnswerText.trim() === '' ? ' ' : turn.visibleAnswerText
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { content: visible }, finish_reason: null }] })
-          turn.toolCalls.forEach((call, index) => {
-            sendChunk(turn.modelId, {
-              choices: [{
-                index: 0,
-                delta: {
-                  tool_calls: [{
-                    index,
-                    id: call.id,
-                    type: 'function',
-                    function: { name: call.name, arguments: call.arguments },
-                  }],
-                },
-                finish_reason: null,
-              }],
-            })
-          })
-        }
-        if (turn.imageMarkdown !== '') {
-          sendChunk(turn.modelId, { choices: [{ index: 0, delta: { content: `\n\n${turn.imageMarkdown}` }, finish_reason: null }] })
-        }
-        sendChunk(turn.modelId, { choices: [{ index: 0, delta: {}, finish_reason: turn.finishReason }] })
-        if (parsed.stream_options?.include_usage !== false) {
-          sendChunk(turn.modelId, { choices: [], usage: turn.usage.openai })
-        }
         if (!res.writableEnded) {
           res.write('data: [DONE]\n\n')
           res.end()
@@ -388,7 +394,6 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
           },
         })
         if (!res.writableEnded && !res.destroyed) {
-          res.write('data: [DONE]\n\n')
           res.end()
         }
       }

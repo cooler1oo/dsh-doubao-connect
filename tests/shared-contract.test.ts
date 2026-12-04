@@ -21,15 +21,6 @@ import {
   toolEmulationOf,
 } from '../src/shared/index.ts'
 import {
-  DOUBAO_AUTH_PATH as CLIENT_AUTH_PATH,
-  DOUBAO_CATALOG_PATH as CLIENT_CATALOG_PATH,
-  DOUBAO_QUOTA_PATH as CLIENT_QUOTA_PATH,
-  DOUBAO_SAVE_PATH as CLIENT_SAVE_PATH,
-  DOUBAO_STATS_PATH as CLIENT_STATS_PATH,
-  enabledModelIdsOf as clientEnabledModelIdsOf,
-  toolEmulationOf as clientToolEmulationOf,
-} from '../src/client/contract.ts'
-import {
   ENABLED_MODEL_IDS_FIELD,
   PROFILE_DIR_FIELD,
   TOOL_EMULATION_FIELD,
@@ -50,7 +41,7 @@ describe('src/shared contract defaults and parity', () => {
     expect(DEFAULT_TOOL_EMULATION).toBe(true)
     expect(DEFAULT_DOUBAO_SETTINGS.toolEmulation).toBe(true)
 
-    for (const reader of [toolEmulationOf, clientToolEmulationOf, configToolEmulationOf]) {
+    for (const reader of [toolEmulationOf, configToolEmulationOf]) {
       expect(reader(undefined)).toBe(true)
       expect(reader({})).toBe(true)
       expect(reader({ toolEmulation: undefined })).toBe(true)
@@ -62,7 +53,7 @@ describe('src/shared contract defaults and parity', () => {
   it('strictly distinguishes undefined (unconfigured) from [] (explicitly empty) for enabledModelIds', () => {
     expect(DEFAULT_DOUBAO_SETTINGS.enabledModelIds).toBeUndefined()
 
-    for (const reader of [enabledModelIdsOf, clientEnabledModelIdsOf, configEnabledIdsOf]) {
+    for (const reader of [enabledModelIdsOf, configEnabledIdsOf]) {
       expect(reader(undefined)).toBeUndefined()
       expect(reader({})).toBeUndefined()
       expect(reader({ enabledModelIds: undefined })).toBeUndefined()
@@ -89,12 +80,6 @@ describe('src/shared contract defaults and parity', () => {
     expect(DOUBAO_AUTH_PATH).toBe('/plugins/dsh-doubao-connect/auth')
     expect(DOUBAO_STATS_PATH).toBe('/plugins/dsh-doubao-connect/stats')
     expect(DOUBAO_WRITE_HEADER).toBe('x-dsh-doubao-write')
-
-    expect(CLIENT_QUOTA_PATH).toBe(DOUBAO_QUOTA_PATH)
-    expect(CLIENT_CATALOG_PATH).toBe(DOUBAO_CATALOG_PATH)
-    expect(CLIENT_SAVE_PATH).toBe(DOUBAO_SAVE_PATH)
-    expect(CLIENT_AUTH_PATH).toBe(DOUBAO_AUTH_PATH)
-    expect(CLIENT_STATS_PATH).toBe(DOUBAO_STATS_PATH)
 
     expect(STATUS_QUOTA_PATH).toBe(DOUBAO_QUOTA_PATH)
     expect(STATUS_CATALOG_PATH).toBe(DOUBAO_CATALOG_PATH)

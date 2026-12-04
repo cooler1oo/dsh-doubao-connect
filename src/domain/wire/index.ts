@@ -7,6 +7,7 @@ export {
   ACCOUNT_ENDPOINT,
   ACTION_BAR_BRIEF_LIST_ENDPOINT,
   CHAT_ENDPOINT,
+  CHAT_STOP_ENDPOINT,
   DEFAULT_BOT_ID,
   QUOTA_ENDPOINT,
   TOOL_LOCAL_ACK_ENDPOINT,
@@ -66,6 +67,7 @@ export {
 
 export {
   StreamAssembler,
+  isProgressFrame,
   parseFrames,
 } from './sse-frames.ts'
 
@@ -75,15 +77,18 @@ export {
   fitPromptToByteBudget,
   flattenContent,
   imageMarkdown,
-  isImageModel,
   markdownSafeUrl,
   type FitPromptOptions,
 } from './prompt-builder.ts'
 
 export {
   IMAGE_ONLY_PLACEHOLDER_TEXT,
+  MAX_INLINE_IMAGES,
+  MAX_INLINE_IMAGES_TOTAL_BYTES,
+  MAX_INLINE_IMAGE_BYTES,
   SUPPORTED_INLINE_IMAGE_MIME_EXT,
   SVG_INLINE_MAX_BYTES,
+  assertInlineImagesWithinLimits,
   contentHasImageUrl,
   extractVisionFromMessages,
   parseInlineDataUrl,

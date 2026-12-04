@@ -9,7 +9,6 @@ export {
   fetchQuota,
   findWindow,
   formatDuration,
-  invalidateQuotaCache,
   millisUntilReset,
   normalizeWindow,
   projectQuotaView,

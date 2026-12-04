@@ -3,18 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AccountSession,
   CORE_AUTH_COOKIE_NAMES,
   REQUIRED_COOKIE_NAMES,
-  clearCredentialCache,
-  invalidateCredentialCache,
+  browserCandidates,
+  clearBrowserCredentials,
   loadBrowserCredentials,
-  loadDoubaoCredentials,
   saveBrowserCredentials,
 } from '../src/infra/account/index.ts'
-import { browserCandidates } from '../src/infra/account/index.ts'
-import { fetchQuota, invalidateQuotaCache } from '../src/infra/quota/index.ts'
-import { applyRenewals, invalidateRenewals } from '../src/infra/upstream/index.ts'
-import { classifyQuotaView, type DoubaoQuotaView } from '../src/client/contract.ts'
+import { fetchQuota } from '../src/infra/quota/index.ts'
+import { classifyQuotaView, type DoubaoQuotaView } from '../src/shared/index.ts'
 
 const sampleCreds = {
   ok: true,
@@ -33,12 +31,10 @@ describe('login & DPAPI credential fixes', () => {
     home = mkdtempSync(join(tmpdir(), 'dsh-doubao-auth-fix-'))
     process.env.USERPROFILE = home
     process.env.HOME = home
-    invalidateCredentialCache()
   })
 
   afterEach(() => {
-    clearCredentialCache()
-    invalidateRenewals()
+    clearBrowserCredentials()
     if (savedUserProfile === undefined) delete process.env.USERPROFILE
     else process.env.USERPROFILE = savedUserProfile
     if (savedHome === undefined) delete process.env.HOME
@@ -47,7 +43,8 @@ describe('login & DPAPI credential fixes', () => {
   })
 
   it('distinguishes a missing DPAPI file (signed_out) from a corrupt/unreadable DPAPI file (unreadable)', () => {
-    const missing = loadDoubaoCredentials({ force: true })
+    const session = new AccountSession({ credentialsPath: join(home, '.dsh', 'dsh-doubao-connect-credentials-browser.dpapi') })
+    const missing = session.getCredentials({ force: true })
     expect(missing.ok).toBe(false)
     expect(missing.reason).toContain('还没有浏览器登录态')
     expect(classifyQuotaView({
@@ -63,7 +60,7 @@ describe('login & DPAPI credential fixes', () => {
 
     mkdirSync(join(home, '.dsh'), { recursive: true })
     writeFileSync(join(home, '.dsh', 'dsh-doubao-connect-credentials-browser.dpapi'), Buffer.from('corrupt-dpapi-blob'))
-    const corrupt = loadDoubaoCredentials({ force: true })
+    const corrupt = session.getCredentials({ force: true })
     expect(corrupt.ok).toBe(false)
     expect(corrupt.reason).toContain('无法解密')
     expect(classifyQuotaView({
@@ -97,7 +94,7 @@ describe('login & DPAPI credential fixes', () => {
       ])
       saveBrowserCredentials(incomplete)
       expect(loadBrowserCredentials()).toBeUndefined()
-      const failed = loadDoubaoCredentials({ force: true })
+      const failed = new AccountSession().getCredentials({ force: true })
       expect(failed.ok).toBe(false)
       expect(failed.reason).toContain('uid_tt')
     },
@@ -116,18 +113,17 @@ describe('login & DPAPI credential fixes', () => {
     expect(candidates).toContain('D:\\Programs (x86)\\Microsoft\\Edge\\Application\\msedge.exe')
   })
 
-  it('clears rotated cookie renewals cleanly on invalidateRenewals', () => {
-    // applyRenewals returns header verbatim when renewals map is empty
-    expect(applyRenewals('sessionid=abc')).toBe('sessionid=abc')
-    invalidateRenewals()
-    expect(applyRenewals('sessionid=abc')).toBe('sessionid=abc')
+  it('clears rotated cookie renewals cleanly on invalidateEpoch', () => {
+    const session = new AccountSession()
+    expect(session.applyRenewals('sessionid=abc')).toBe('sessionid=abc')
+    session.invalidateEpoch()
+    expect(session.applyRenewals('sessionid=abc')).toBe('sessionid=abc')
   })
 })
 
 describe('quota error & classifier fixes', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    invalidateQuotaCache()
   })
 
   it('surfaces HTTP 200 business error codes (710012001 / 710022004 / generic) and missing data instead of returning silent empty ok', async () => {

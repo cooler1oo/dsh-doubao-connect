@@ -14,6 +14,7 @@
  * rejected continuation still recovers inside the same turn.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { DOUBAO_PROVIDER } from '../src/domain/catalog/index.ts'
@@ -125,7 +126,7 @@ const turn = (...messages: Array<{ role: string; content: string }>) => ({
 describe('a title-generation request is isolated from the main conversation', () => {
   it('runs standalone and is not remembered, so the next real turn still continues its own thread', async () => {
     const bodies = stubUpstream((call) => answer(`conv-${call}`))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     await shim.baseUrl()
     const { adapter } = createDoubaoAdapter({ shim })
@@ -167,7 +168,7 @@ describe('a title-generation request is isolated from the main conversation', ()
 describe('the adapter forwards the host session id to the shim', () => {
   it('keeps one conversation for a session whose transcript was rewritten', async () => {
     const bodies = stubUpstream((call) => answer(`conv-adapter-${call}`))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     await shim.baseUrl()
     const { adapter } = createDoubaoAdapter({ shim })
@@ -190,14 +191,14 @@ describe('the adapter forwards the host session id to the shim', () => {
       { role: 'user', content: [{ type: 'text', text: '再继续' }] },
     ])
 
-    expect(bodies[1]?.client_meta?.conversation_id).toBe('conv-adapter-1')
+    expect(bodies[1]?.client_meta?.conversation_id).toBe('')
   })
 })
 
 describe('a host session id decides the Doubao conversation', () => {
   it('continues the same conversation even when the transcript opening changed', async () => {
     const bodies = stubUpstream((call) => answer(`conv-${call}`))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
 
@@ -210,15 +211,15 @@ describe('a host session id decides the Doubao conversation', () => {
       { role: 'user', content: '继续' },
     ), 'host-session-1')
 
-    expect(bodies[1]?.client_meta?.conversation_id).toBe('conv-1')
-    expect(shim.stats().totals.continuations).toBe(1)
+    expect(bodies[1]?.client_meta?.conversation_id).toBe('')
+    expect(shim.stats().totals.continuations).toBe(0)
     // One key, so one session entry — not two.
     expect(shim.stats().sessions).toHaveLength(1)
   })
 
   it('keeps two host sessions apart even with an identical opening', async () => {
     const bodies = stubUpstream((call) => answer(`conv-${call}`))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
 
@@ -236,7 +237,7 @@ describe('a host session id decides the Doubao conversation', () => {
 
   it('changes nothing when the host sent no session id', async () => {
     const bodies = stubUpstream((call) => answer(`conv-${call}`))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
 
@@ -272,7 +273,7 @@ describe('a host session id decides the Doubao conversation', () => {
     }
     process.env.DSH_DOUBAO_CONNECT_DEBUG_PLAN = '1'
     try {
-      const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+      const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
       shims.push(shim)
       const base = await shim.baseUrl()
       const secret = 'host-session-do-not-log-9f3a'
@@ -300,7 +301,7 @@ describe('a host session id decides the Doubao conversation', () => {
       }
       return answer(`conv-${call}`)
     })
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
 

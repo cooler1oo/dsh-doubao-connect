@@ -34,6 +34,7 @@ import {
   readFingerprintViaCdp,
   sleep,
   terminateBrowser,
+  verifySessionViaCdp,
   waitForChatTarget,
   waitForDevtools,
   type CdpCookie,
@@ -52,7 +53,7 @@ export interface BrowserLoginDeps {
   waitForDevtools?: typeof waitForDevtools
   readCdpCookies?: typeof readCdpCookies
   clearCdpCookiesAndReload?: typeof clearCdpCookiesAndReload
-  verifySessionOnline?: (header: string) => Promise<'valid' | 'rejected' | 'unknown'>
+  verifySessionOnline?: (port: number) => Promise<'valid' | 'rejected' | 'unknown'>
   captureFingerprintFromPort?: (port: number, timeoutMs: number) => Promise<WebFingerprint | undefined>
   writeBrowserFingerprint?: (fp: WebFingerprint) => string
   sleep?: (ms: number) => Promise<void>
@@ -93,30 +94,6 @@ export interface BrowserCaptureResult {
   ok: boolean
   reason?: string
   fingerprint?: WebFingerprint
-}
-
-async function defaultVerifySessionOnline(header: string): Promise<'valid' | 'rejected' | 'unknown'> {
-  try {
-    const response = await fetch(
-      'https://www.doubao.com/passport/account/info/v2/?aid=497858&device_platform=web',
-      {
-        method: 'GET',
-        headers: {
-          cookie: header,
-          Referer: LOGIN_URL,
-          accept: 'application/json, text/plain, */*',
-        },
-        signal: AbortSignal.timeout(5_000),
-      },
-    )
-    if (response.status === 401 || response.status === 403) return 'rejected'
-    if (!response.ok) return 'unknown'
-    const payload = await response.json() as { data?: { name?: unknown } }
-    if (typeof payload.data?.name === 'string' && payload.data.name !== '') return 'valid'
-    return 'rejected'
-  } catch {
-    return 'unknown'
-  }
 }
 
 function pickDoubaoPairs(cookies: readonly CdpCookie[]): Map<string, string> {
@@ -162,7 +139,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
   const waitDevtools = d.waitForDevtools ?? waitForDevtools
   const readCookiesFn = d.readCdpCookies ?? readCdpCookies
   const clearCookiesFn = d.clearCdpCookiesAndReload ?? clearCdpCookiesAndReload
-  const verifyOnline = d.verifySessionOnline ?? defaultVerifySessionOnline
+  const verifyOnline = d.verifySessionOnline ?? ((p: number) => verifySessionViaCdp(p))
   const captureFp = d.captureFingerprintFromPort ?? captureFingerprintFromPort
   const saveFp = d.writeBrowserFingerprint ?? writeBrowserFingerprint
   const wait = d.sleep ?? sleep
@@ -228,7 +205,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
         checkedInitial = true
         if (pairs.get('sessionid') !== undefined) {
           const missingCore = CORE_AUTH_COOKIE_NAMES.filter((name) => !pairs.get(name))
-          const verdict = missingCore.length > 0 ? 'rejected' : await verifyOnline(formatCookieHeader(pairs))
+          const verdict = missingCore.length > 0 ? 'rejected' : await verifyOnline(activePort)
           if (verdict === 'rejected') {
             say('检测到旧登录态已失效，已清理，请在窗口里重新扫码登录…')
             await clearCookiesFn(wsUrl, activePort)
@@ -309,6 +286,7 @@ export async function captureBrowserFingerprint(
   const budget = options.timeoutMs ?? 30_000
   const deadline = Date.now() + budget
   let spawned: ChildProcess | undefined
+  let childExited = false
 
   let wsUrl = await chatTarget(port)
   if (wsUrl === undefined) {
@@ -317,14 +295,16 @@ export async function captureBrowserFingerprint(
     const profile = browserProfileDir()
     mkdirSync(profile, { recursive: true })
     spawned = spawn(exe, loginBrowserArgs({ port, profile }), { stdio: 'ignore', detached: false })
+    spawned.once('exit', () => { childExited = true })
+    spawned.once('error', () => { childExited = true })
     say('已打开官方页面，正在读取它自己的请求身份…')
-    wsUrl = await waitForChatTarget(port, Math.min(deadline, Date.now() + 20_000))
+    wsUrl = await waitForChatTarget(port, Math.min(deadline, Date.now() + 20_000), () => childExited)
   } else {
     say('已连接到正在运行的官方页面，正在读取它的请求身份…')
   }
 
   if (wsUrl === undefined) {
-    if (spawned !== undefined) terminateBrowser(spawned)
+    if (spawned !== undefined && !childExited) terminateBrowser(spawned)
     return { ok: false, reason: `调试端口 ${String(port)} 上没找到豆包页面（可能被占用或浏览器没起来）。` }
   }
 
@@ -334,6 +314,6 @@ export async function captureBrowserFingerprint(
   } catch (error) {
     return { ok: false, reason: (error as Error).message }
   } finally {
-    if (spawned !== undefined) terminateBrowser(spawned)
+    if (spawned !== undefined && !childExited) terminateBrowser(spawned)
   }
 }

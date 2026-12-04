@@ -34,13 +34,28 @@ describe('enabledModelsOf', () => {
   })
 })
 describe('doubaoCatalogEntries', () => {
-  it('marks a model the static catalog does not know as new', () => {
-    const [entry] = doubaoCatalogEntries([{ id: 'person-kimi-k3-261111', name: 'Kimi K3', reasoning: true }])
+  it('marks a model the static catalog does not know as new only when saved EnabledModels exists and excludes it', () => {
+    const [firstInstall] = doubaoCatalogEntries([{ id: 'person-kimi-k3-261111', name: 'Kimi K3', reasoning: true }])
+    expect(firstInstall?.isNew).toBe(false)
+
+    const [entry] = doubaoCatalogEntries(
+      [{ id: 'person-kimi-k3-261111', name: 'Kimi K3', reasoning: true }],
+      ['0', '5'],
+    )
     expect(entry?.isNew).toBe(true)
+
+    const [alreadySaved] = doubaoCatalogEntries(
+      [{ id: 'person-kimi-k3-261111', name: 'Kimi K3', reasoning: true }],
+      ['0', 'person-kimi-k3-261111'],
+    )
+    expect(alreadySaved?.isNew).toBe(false)
   })
 
   it('does not mark a shipped model as new', () => {
-    const entries = doubaoCatalogEntries([{ id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true }])
+    const entries = doubaoCatalogEntries(
+      [{ id: '5', name: '豆包 2.1 Pro', badge: '工作任务', reasoning: true, taskMode: true }],
+      ['0'],
+    )
     expect(entries.map((entry) => entry.isNew)).toEqual([false])
   })
 })

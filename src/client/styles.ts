@@ -347,3 +347,19 @@ export const DOUBAO_CARD_CSS = `
   padding-top: 6px;
 }
 `
+
+export const STYLE_ELEMENT_ID = 'dsh-doubao-connect-styles'
+
+/** Ensure plugin CSS is present once in `<head>` across Settings and composer surfaces. */
+export function ensureDoubaoStyles(): void {
+  if (typeof document === 'undefined' || !document.head) return
+  let existing = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null
+  if (existing === null) {
+    existing = document.createElement('style')
+    existing.id = STYLE_ELEMENT_ID
+    document.head.appendChild(existing)
+  }
+  if (existing.textContent !== DOUBAO_CARD_CSS) {
+    existing.textContent = DOUBAO_CARD_CSS
+  }
+}

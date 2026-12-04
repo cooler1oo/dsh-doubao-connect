@@ -21,6 +21,7 @@ import {
   type DoubaoModelInfo,
 } from '../../domain/catalog/index.ts'
 import { PURPOSE_HEADER, SESSION_HEADER } from '../../domain/session/index.ts'
+import type { HostBridge } from '../host-bridge.ts'
 import type { DoubaoShim } from '../shim/index.ts'
 import { piAiRuntimeInfo, type PiAiGeneration } from './pi-ai-runtime.ts'
 
@@ -169,11 +170,11 @@ export function toPiModel(info: DoubaoModelInfo, baseUrl: string, providerId: st
 export interface DoubaoAdapter {
   adapter: PiAiAdapter
   invalidate: () => void
-  setEnabledModelIds(ids: string[] | undefined): void
 }
 
 export interface DoubaoAdapterOptions {
   shim: DoubaoShim
+  hostBridge?: HostBridge
   enabledModelIds?: string[] | undefined
   modelsProvider?: () => readonly DoubaoModelInfo[]
   onBaseUrlReady?: () => void
@@ -188,7 +189,11 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
   const providerId = DOUBAO_PROVIDER
   const providerName = DOUBAO_PROVIDER_DISPLAY_NAME
 
-  let enabledIds: string[] | undefined = options.enabledModelIds
+  const bridge = options.hostBridge
+  const modelsProvider = options.modelsProvider ?? (bridge ? () => bridge.getLiveModels() : () => DOUBAO_MODELS)
+  const resolveAttachments = options.resolveAttachments ?? (bridge ? () => bridge.resolveAttachments() : undefined)
+  const resolveProcessPath = options.resolveProcessPath ?? (bridge ? (hostPath: string) => bridge.resolveProcessPath(hostPath) : undefined)
+  const getEnabledModelIds = bridge ? () => bridge.getEnabledModelIds() : () => options.enabledModelIds
   let syncBaseUrl: string | undefined = shim.baseUrlSync()
   if (syncBaseUrl === undefined) {
     void shim.baseUrl().then((resolved) => {
@@ -202,7 +207,7 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     const address = syncBaseUrl
     if (address === undefined) return []
     const baseUrl = `${address}/v1`
-    return enabledModelsOf(enabledIds, (options.modelsProvider ?? (() => DOUBAO_MODELS))())
+    return enabledModelsOf(getEnabledModelIds(), modelsProvider())
       .map(info => toPiModel(info, baseUrl, providerId))
   }
 
@@ -230,7 +235,7 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     provider: providerId,
     displayName: providerName,
     streamIdleTimeoutMs: DOUBAO_STREAM_IDLE_TIMEOUT_MS,
-    retryPolicy: resolveRetryPolicy(undefined, 'dsh-doubao-connect retryPolicy'),
+    retryPolicy: resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'dsh-doubao-connect retryPolicy'),
     configuredMaxTokens: new Map(),
     modelErrors: new Map(),
     ...REQUEST_IMAGE_BUDGETS,
@@ -248,13 +253,13 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
     },
     auth: INERT_AUTH,
     resolveApiKey: async () => shim.token(),
-    ...(options.resolveAttachments === undefined
+    ...(resolveAttachments === undefined
       ? {}
       : {
-          resolveAttachments: options.resolveAttachments,
+          resolveAttachments,
           resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
             attachments,
-            hostPath => options.resolveProcessPath?.(hostPath),
+            hostPath => resolveProcessPath?.(hostPath),
             ref,
           ),
         }),
@@ -263,11 +268,6 @@ export function createDoubaoAdapter(options: DoubaoAdapterOptions): DoubaoAdapte
   return {
     adapter,
     invalidate: () => {
-      syncBaseUrl ??= shim.baseUrlSync()
-      profiles = new Map<string, ResolvedPiAiProviderProfile>([[providerId, profile]])
-    },
-    setEnabledModelIds: (ids) => {
-      enabledIds = ids
       syncBaseUrl ??= shim.baseUrlSync()
       profiles = new Map<string, ResolvedPiAiProviderProfile>([[providerId, profile]])
     },

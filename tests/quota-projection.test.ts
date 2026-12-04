@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountSession, REQUIRED_COOKIE_NAMES } from '../src/infra/account/index.ts'
-import { fetchQuota, invalidateQuotaCache, projectQuotaView } from '../src/infra/quota/index.ts'
+import { fetchQuota, projectQuotaView } from '../src/infra/quota/index.ts'
 import { TEST_WEB_FINGERPRINT } from './setup-env.ts'
 
 let dir = ''
@@ -60,12 +60,10 @@ function quotaResponse(usedAmount = '449', totalAmount = '9,000'): Response {
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'doubao-quota-proj-'))
-  invalidateQuotaCache()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  invalidateQuotaCache()
   rmSync(dir, { recursive: true, force: true })
 })
 

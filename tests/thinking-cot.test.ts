@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
-import { buildChatBody, streamChat } from '../src/infra/upstream/index.ts'
+import { createTestUpstream, buildChatBody } from './helpers/test-session.ts'
+const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
 import { collectBlocks, createBlockCollectState } from '../src/domain/wire/index.ts'
 
 // These protocol tests use fixture credentials and must never probe this
@@ -387,7 +389,7 @@ describe('shim reasoning_content & requestOptions behaviors', () => {
       }),
     )
 
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
     const headers = {

@@ -19,6 +19,17 @@ import {
   saveBrowserCredentials,
   type DoubaoCredentials,
 } from './credentials.ts'
+import {
+  executeDoubaoApiRequest,
+  executeDoubaoApiStream,
+  executeDoubaoRawRequest,
+  type DoubaoApiRequestOptions,
+  type DoubaoApiStreamOptions,
+  type DoubaoHttpResult,
+  type DoubaoHttpStreamResult,
+  type DoubaoRawRequestOptions,
+  type FetchLike,
+} from './doubao-http.ts'
 import { readAccountFingerprint, type WebFingerprint } from './fingerprint.ts'
 import {
   buildApiHeaders,
@@ -27,6 +38,16 @@ import {
   buildTosHeaders,
   type TosHeadersInput,
 } from './headers.ts'
+import { QuotaCacheSlot } from './quota-cache.ts'
+import {
+  TurnSlotReentrancyError,
+  abortableSleep,
+  absorbResponseCookieHeaders,
+  applyCookieRenewals,
+  readEnvNonNegative,
+  type AccountSessionOptions,
+  type TurnLease,
+} from './session-types.ts'
 import { RiskCircuitStore } from './risk-circuit.ts'
 import {
   TosMetadataCache,
@@ -41,66 +62,16 @@ const DPAPI_FAILURE_CACHE_TTL_MS = 15_000
 
 const activeTurnSessions = new AsyncLocalStorage<Set<AccountSession>>()
 
-export class TurnSlotReentrancyError extends Error {
-  readonly accountId: string
-
-  constructor(accountId: string) {
-    super(`AccountSession(${accountId}) Lane A withTurnSlot does not allow reentrant acquisition`)
-    this.name = 'TurnSlotReentrancyError'
-    this.accountId = accountId
-  }
-}
-
-export interface TurnLease {
-  readonly accountId: string
-  readonly epoch: number
-  readonly signal: AbortSignal
-  readonly isActive: () => boolean
-  waitRetryDelay(signal?: AbortSignal): Promise<void>
-}
-
-export interface AccountSessionOptions {
-  accountId?: string
-  credentialsPath?: string
-  fingerprintPath?: string
-  riskStatePath?: string
-  riskCooldownMs?: number
-  minIntervalMs?: number
-  jitterMaxMs?: number
-  now?: () => number
-  random?: () => number
-  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
-  loadCredentials?: () => DoubaoCredentials
-  loadFingerprint?: () => WebFingerprint | undefined
-  onReloadProfile?: () => void
-}
-
-function readEnvNonNegative(name: string, fallback: number): number {
-  const raw = process.env[name]
-  if (raw === undefined || raw.trim() === '') return fallback
-  const value = Number(raw)
-  return Number.isFinite(value) && value >= 0 ? value : fallback
-}
-
-export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      const error = new Error('The operation was aborted')
-      error.name = 'AbortError'
-      reject(error)
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    if (signal?.aborted === true) {
-      onAbort()
-      return
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+export {
+  TurnSlotReentrancyError,
+  abortableSleep,
+  type AccountSessionOptions,
+  type DoubaoApiRequestOptions,
+  type DoubaoApiStreamOptions,
+  type DoubaoHttpResult,
+  type DoubaoHttpStreamResult,
+  type DoubaoRawRequestOptions,
+  type TurnLease,
 }
 
 export class AccountSession {
@@ -108,12 +79,13 @@ export class AccountSession {
   private readonly credentialsPath: string
   private readonly fingerprintPath: string | undefined
   private readonly riskCircuit: RiskCircuitStore
+  private readonly quotaCache: QuotaCacheSlot
   private readonly tosCache: TosMetadataCache
   private readonly renewals = new Map<string, string>()
-  private readonly conversations = new Map<string, string>()
   private readonly now: () => number
   private readonly random: () => number
   private readonly sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>
+  private readonly customFetch: FetchLike | undefined
   private readonly customMinIntervalMs: number | undefined
   private readonly customJitterMaxMs: number | undefined
   private readonly customLoadCredentials: (() => DoubaoCredentials) | undefined
@@ -136,17 +108,18 @@ export class AccountSession {
     this.now = options.now ?? Date.now
     this.random = options.random ?? Math.random
     this.sleepFn = options.sleep ?? abortableSleep
+    this.customFetch = options.fetch
     this.customMinIntervalMs = options.minIntervalMs
     this.customJitterMaxMs = options.jitterMaxMs
     this.customLoadCredentials = options.loadCredentials
     this.customLoadFingerprint = options.loadFingerprint
     this.onReloadProfileHook = options.onReloadProfile
-
     this.riskCircuit = new RiskCircuitStore(this.accountId, {
       ...(options.riskStatePath === undefined ? {} : { statePath: options.riskStatePath }),
       ...(options.riskCooldownMs === undefined ? {} : { cooldownMs: options.riskCooldownMs }),
       now: this.now,
     })
+    this.quotaCache = new QuotaCacheSlot(this.now)
     this.tosCache = new TosMetadataCache({ now: this.now })
   }
 
@@ -169,7 +142,7 @@ export class AccountSession {
     const read = readBrowserCredentials(this.credentialsPath)
     const value: DoubaoCredentials = read.ok
       ? read.credentials
-      : { ok: false, reason: read.reason, header: '', pairs: new Map() }
+      : { ok: false, failureKind: read.kind, reason: read.reason, header: '', pairs: new Map() }
     if (read.ok) {
       this._credentialsCache = { at: nowMs, value, ttlMs: CREDENTIAL_TTL_MS }
     } else if (read.kind === 'dpapi') {
@@ -183,6 +156,35 @@ export class AccountSession {
   getSidGuardExpiry(): number | null {
     const creds = this.getCredentials()
     return creds.ok ? parseSidGuardExpiry(creds.pairs) : null
+  }
+
+  getEffectiveMsToken(credentialsOverride?: DoubaoCredentials): string | undefined {
+    const rotated = this.renewals.get('msToken')
+    if (rotated !== undefined && rotated !== '') return rotated
+    const creds = credentialsOverride ?? this.getCredentials()
+    return creds.pairs.get('msToken')
+  }
+
+  getQuotaCache<T>(ttlMs: number): T | undefined { return this.quotaCache.get<T>(ttlMs) }
+
+  setQuotaCache<T>(capturedEpoch: number, value: T): boolean {
+    if (capturedEpoch !== this._epoch) return false
+    this.quotaCache.set(value)
+    return true
+  }
+
+  getQuotaFailureCache<T>(ttlMs: number): T | undefined { return this.quotaCache.getFailure<T>(ttlMs) }
+
+  setQuotaFailureCache<T>(capturedEpoch: number, value: T): boolean {
+    if (capturedEpoch !== this._epoch) return false
+    this.quotaCache.setFailure(value)
+    return true
+  }
+
+  invalidateQuotaCache(capturedEpoch?: number): boolean {
+    if (capturedEpoch !== undefined && capturedEpoch !== this._epoch) return false
+    this.quotaCache.clear()
+    return true
   }
 
   getFingerprint(options: { reload?: boolean } = {}): WebFingerprint | undefined {
@@ -207,24 +209,9 @@ export class AccountSession {
     return this._stsTicket
   }
 
-  getTosCache(md5: string): TosObjectMetadata | undefined {
-    return this.tosCache.get(this._epoch, md5)
-  }
+  getTosCache(md5: string): TosObjectMetadata | undefined { return this.tosCache.get(this._epoch, md5) }
 
-  getConversation(sessionKey: string): string | undefined {
-    return this.conversations.get(sessionKey)
-  }
-
-  applyRenewals(baseCookieHeader: string): string {
-    if (this.renewals.size === 0) return baseCookieHeader
-    const pairs = new Map<string, string>()
-    for (const part of baseCookieHeader.split(/;\s*/)) {
-      const eq = part.indexOf('=')
-      if (eq > 0) pairs.set(part.slice(0, eq).trim(), part.slice(eq + 1))
-    }
-    for (const [name, value] of this.renewals) pairs.set(name, value)
-    return formatCookieHeader(pairs)
-  }
+  applyRenewals(baseCookieHeader: string): string { return applyCookieRenewals(baseCookieHeader, this.renewals) }
 
   /* Three outbound header builders (Fail-Closed on WebFingerprint) */
 
@@ -240,20 +227,32 @@ export class AccountSession {
     })
   }
 
-  buildApiQueryUrl(endpoint: string, msToken?: string): string {
-    return buildApiQueryUrl(endpoint, this.getFingerprint(), msToken)
+  buildApiQueryUrl(endpoint: string, msToken?: string, credentialsOverride?: DoubaoCredentials): string {
+    const effectiveToken = msToken ?? this.getEffectiveMsToken(credentialsOverride)
+    return buildApiQueryUrl(endpoint, this.getFingerprint(), effectiveToken)
   }
 
   buildImageXHeaders(sigV4Headers: Record<string, string>, extra?: Record<string, string>): Record<string, string> {
-    return buildImageXHeaders({
-      fingerprint: this.getFingerprint(),
-      sigV4Headers,
-      ...(extra === undefined ? {} : { extra }),
-    })
+    return buildImageXHeaders({ fingerprint: this.getFingerprint(), sigV4Headers, ...(extra === undefined ? {} : { extra }) })
+  }
+  buildTosHeaders(input: TosHeadersInput): Record<string, string> { return buildTosHeaders(input) }
+
+  /* Unified authenticated HTTP protocol gateway (backed by private doubao-http.ts) */
+
+  private resolveFetch(): FetchLike {
+    return this.customFetch ?? ((input, init) => globalThis.fetch(input, init))
   }
 
-  buildTosHeaders(input: TosHeadersInput): Record<string, string> {
-    return buildTosHeaders(input)
+  requestApi<T = Record<string, unknown>>(options: DoubaoApiRequestOptions): Promise<DoubaoHttpResult<T>> {
+    return executeDoubaoApiRequest<T>(this, this.resolveFetch(), options)
+  }
+
+  openApiStream(options: DoubaoApiStreamOptions): Promise<DoubaoHttpStreamResult> {
+    return executeDoubaoApiStream(this, this.resolveFetch(), options)
+  }
+
+  requestRaw<T = Record<string, unknown>>(options: DoubaoRawRequestOptions): Promise<DoubaoHttpResult<T>> {
+    return executeDoubaoRawRequest<T>(this, this.resolveFetch(), options)
   }
 
   /* Lane B: Queue-free turn AbortSignal bound to epochAbortController */
@@ -332,19 +331,7 @@ export class AccountSession {
 
   absorbSetCookies(capturedEpoch: number, headers: Headers): boolean {
     if (capturedEpoch !== this._epoch) return false
-    const msToken = headers.get('x-ms-token')
-    if (msToken) this.renewals.set('msToken', msToken)
-    const setCookie = headers.get('set-cookie')
-    if (!setCookie) return true
-    for (const part of setCookie.split(/,\s*(?=[A-Za-z0-9_-]+=)/)) {
-      const [pair] = part.split(';')
-      if (!pair) continue
-      const eq = pair.indexOf('=')
-      if (eq <= 0) continue
-      const name = pair.slice(0, eq).trim()
-      const value = pair.slice(eq + 1).trim()
-      if (name && value) this.renewals.set(name, value)
-    }
+    absorbResponseCookieHeaders(headers, this.renewals)
     return true
   }
 
@@ -372,12 +359,6 @@ export class AccountSession {
     return true
   }
 
-  rememberConversation(capturedEpoch: number, sessionKey: string, conversationId: string): boolean {
-    if (capturedEpoch !== this._epoch) return false
-    this.conversations.set(sessionKey, conversationId)
-    return true
-  }
-
   /* Epoch invalidation & relogin hot-reload */
 
   invalidateEpoch(
@@ -391,8 +372,8 @@ export class AccountSession {
     this.renewals.clear()
     this._stsTicket = undefined
     this.tosCache.clear()
-    this.conversations.clear()
     this._credentialsCache = undefined
+    this.quotaCache.clear()
     this._fingerprint = undefined
     this._fingerprintLoaded = false
     if (options.clearDiskCredentials === true) clearBrowserCredentials(this.credentialsPath)
@@ -407,6 +388,7 @@ export class AccountSession {
     options: { persistToDisk?: boolean } = {},
   ): number {
     this.invalidateEpoch()
+    this.clearRiskCircuit(this._epoch)
     if (pairs !== undefined) {
       if (options.persistToDisk === true) saveBrowserCredentials(pairs, this.credentialsPath)
       this._credentialsCache = {

@@ -247,11 +247,9 @@ describe('AccountSession three-lane concurrency, epoch guards, STS/TOS cache & r
     expect(session.absorbSetCookies(staleEpoch, new Headers({ 'x-ms-token': 'STALE_MS' }))).toBe(false)
     expect(session.openRiskCircuit(staleEpoch, 'stale 710022004')).toBe(false)
     expect(session.putTosCache(staleEpoch, 'md5-1', { uri: 'u1', width: 10, height: 10, format: 'png', size: 100 })).toBe(false)
-    expect(session.rememberConversation(staleEpoch, 'k1', 'conv-stale')).toBe(false)
 
     expect(session.isRiskCircuitOpen()).toBe(false)
     expect(session.getTosCache('md5-1')).toBeUndefined()
-    expect(session.getConversation('k1')).toBeUndefined()
     expect(session.buildApiHeaders().cookie).not.toContain('STALE_MS')
 
     // Current epoch writes succeed
@@ -259,8 +257,6 @@ describe('AccountSession three-lane concurrency, epoch guards, STS/TOS cache & r
     expect(session.buildApiHeaders().cookie).toContain('msToken=FRESH_MS')
     expect(session.putTosCache(currentEpoch, 'md5-1', { uri: 'u2', width: 20, height: 20, format: 'png', size: 200 })).toBe(true)
     expect(session.getTosCache('md5-1')?.uri).toBe('u2')
-    expect(session.rememberConversation(currentEpoch, 'k1', 'conv-fresh')).toBe(true)
-    expect(session.getConversation('k1')).toBe('conv-fresh')
 
     // openRiskCircuit + clearRiskCircuit guard
     expect(session.openRiskCircuit(currentEpoch, '710022004')).toBe(true)

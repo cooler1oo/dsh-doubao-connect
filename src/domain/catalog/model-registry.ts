@@ -2,8 +2,8 @@
  * `ModelRegistry` — single source of truth for the Doubao model catalog,
  * `EnabledModels` filtering, `TaskMode` detection, and inbound request routing.
  *
- * Pure domain module: zero Node I/O. Discovery data and image-model label
- * overlays are pushed in from `src/infra/discovery/`.
+ * Pure domain module: zero Node I/O. Discovery data is pushed in from
+ * `src/infra/discovery/`.
  *
  * @module dsh-doubao-connect/domain/catalog/model-registry
  */
@@ -116,16 +116,26 @@ export function discoverDoubaoModels(
   }))
 }
 
-/** Project a model list into the checklist entries consumed by the settings card. */
+/**
+ * Project a model list into the checklist entries consumed by the settings card.
+ *
+ * `isNew` is true ONLY when the user already has a saved `EnabledModels` list
+ * (`savedEnabledIds !== undefined`) AND the model is not in the shipped static
+ * catalog AND not yet in `savedEnabledIds`. On first install (`undefined`),
+ * `isNew` is always `false`.
+ */
 export function doubaoCatalogEntries(
   models: readonly DoubaoModelInfo[] = DOUBAO_MODELS,
+  savedEnabledIds?: readonly string[],
 ): DoubaoCatalogEntry[] {
   return models.map((model) => ({
     id: model.id,
     name: model.name,
     badge: model.badge ?? null,
     rate: model.rate ?? null,
-    isNew: !isKnownModelId(model.id),
+    isNew: savedEnabledIds !== undefined
+      && !isKnownModelId(model.id)
+      && !savedEnabledIds.includes(model.id),
     reasoningLevels: model.reasoning
       ? model.reasoningOptions !== undefined && model.reasoningOptions.length > 0
         ? model.reasoningOptions.map((option) => ({
@@ -194,7 +204,7 @@ export function mergeDiscoveredModels(
       models.push({ ...staticModel })
     }
   }
-  models.push({ id: DOUBAO_IMAGE_MODEL_ID, name: imageModelName, reasoning: true })
+  models.push({ id: DOUBAO_IMAGE_MODEL_ID, name: imageModelName, reasoning: false })
   return models
 }
 
@@ -243,7 +253,7 @@ export class ModelRegistry {
     this.discoveredModels = options.initialModels !== undefined ? [...options.initialModels] : undefined
   }
 
-  /** Replace the image-gen display label (e.g. from `image-models.json`). */
+  /** Replace the image-gen display label. */
   setImageModelName(name: string | undefined): void {
     this.imageModelName = name ?? DEFAULT_IMAGE_MODEL_NAME
   }
@@ -285,8 +295,8 @@ export class ModelRegistry {
     return enabledModelsOf(enabledIds, this.list())
   }
 
-  catalogEntries(): DoubaoCatalogEntry[] {
-    return doubaoCatalogEntries(this.list())
+  catalogEntries(savedEnabledIds?: readonly string[]): DoubaoCatalogEntry[] {
+    return doubaoCatalogEntries(this.list(), savedEnabledIds)
   }
 
   discoverDescriptors(): DiscoveredDoubaoModel[] {

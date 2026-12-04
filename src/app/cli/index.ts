@@ -3,6 +3,7 @@
  *
  * @module dsh-doubao-connect/app/cli
  */
+export { isCliMainEntry } from './cli-entry.ts'
 export { main as runProbeCli } from './cli-probe.ts'
 export {
   DoubaoUpstreamError,

@@ -31,8 +31,6 @@ const FENCE_RE = new RegExp(
   'm',
 )
 
-const JSON_FENCE_RE = /(?:^|\r?\n)\s*```\s*json\s*\r?\n([\s\S]*?)\r?\n\s*```\s*/gi
-
 export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -68,6 +66,9 @@ export function buildToolContract(tools: readonly InboundTool[]): string {
     '- 严禁在回复里声称「已完成」「已修改」——除非你真的执行了工具调用并收到 [tool result]。没有结果就等于没做。',
     '- 不要把修改后的代码贴给用户让他自己粘贴；直接调用工具去改。',
     '- 一次只调用一个工具；JSON 必须严格合法（双引号、无注释、无尾逗号）。',
+    ...(usable.includes('run_code')
+      ? ['- 当宿主提供 run_code 时，严格遵循宿主给出的 run_code 沙盒说明与内置能力（包括工具检索与子代理等能力），不要臆断缺少相关能力。']
+      : []),
     '- 不要重复刚刚已经做过的调用。',
     '- 每次修改文件之后，先重新读取该文件，再决定下一步；不要凭记忆连续拼接多次改动。',
     '- 全部完成后，用下列格式说明你做了什么（不要只说「已修改」）：',
@@ -94,15 +95,6 @@ export function parseToolCalls(
     const parsed = parseCallJsonList(raw, false, declaredTools)
     rejectedCalls ||= parsed.rejected
     for (const call of parsed.calls) calls.push({ id: makeId(calls.length), ...call })
-  }
-  if (calls.length === 0 && rest.includes('```')) {
-    rest = rest.replace(JSON_FENCE_RE, (fullMatch, body: string) => {
-      const parsed = parseCallJsonList((body ?? '').trim(), true, declaredTools)
-      if (parsed.calls.length === 0 && !parsed.rejected) return fullMatch
-      rejectedCalls ||= parsed.rejected
-      for (const call of parsed.calls) calls.push({ id: makeId(calls.length), ...call })
-      return ''
-    }).trim()
   }
   const cleanText = rejectedCalls
     ? [rest, '工具调用未执行：调用未在本次 DSH 工具列表中，或参数不符合声明。'].filter(Boolean).join('\n\n')

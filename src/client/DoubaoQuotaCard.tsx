@@ -9,7 +9,7 @@
  */
 import { useEffect } from 'react'
 import type { ReactElement } from 'react'
-import { DOUBAO_CARD_CSS } from './styles.ts'
+import { ensureDoubaoStyles } from './styles.ts'
 import { useQuotaCardController } from './useQuotaCardController.ts'
 import type { DoubaoCardInjected, DoubaoCardProps } from './useQuotaCardController.ts'
 import {
@@ -22,20 +22,10 @@ import {
 
 export type { DoubaoCardInjected, DoubaoCardProps }
 
-function useCardStyles(): void {
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const id = 'dbq-card-styles'
-    if (document.getElementById(id) !== null) return
-    const el = document.createElement('style')
-    el.id = id
-    el.textContent = DOUBAO_CARD_CSS
-    document.head?.appendChild(el)
-  }, [])
-}
-
 export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
-  useCardStyles()
+  useEffect(() => {
+    ensureDoubaoStyles()
+  }, [])
   const ctrl = useQuotaCardController(props)
 
   return (

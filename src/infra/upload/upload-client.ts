@@ -2,6 +2,7 @@
  * Risk-controlled Doubao vision batch upload orchestrator (Spec §3, ADR-0005).
  *
  * Pipeline:
+ *   Phase 0 (local preflight): reject >20 images, >10 MiB single, >42 MiB total
  *   Phase 1 (serial metadata): reuse STS ticket + `ApplyImageUpload` for cache-miss md5s
  *   Phase 2 (3-way concurrent TOS): `putObject` to `tos-*.snssdk.com` ONLY
  *   Phase 3 (serial metadata): `CommitImageUpload` + populate `session.putTosCache`
@@ -14,6 +15,7 @@ import {
   CODE_RATE_LIMITED,
   DoubaoUpstreamError,
   SUPPORTED_INLINE_IMAGE_MIME_EXT,
+  assertInlineImagesWithinLimits,
   type DoubaoAttachment,
   type InlineImage,
 } from '../../domain/wire/index.ts'
@@ -42,10 +44,9 @@ export const TOS_PUT_CONCURRENCY = 3
 /** Default micro-jitter range (ms) between serial `www.doubao.com` metadata calls. */
 export const DEFAULT_METADATA_JITTER_RANGE_MS: readonly [number, number] = [20, 60]
 
-export type PendingImage = InlineImage
-
 export interface UploadImageOptions {
   session?: AccountSession
+  capturedEpoch?: number
   credentials?: DoubaoCredentials
   signal?: AbortSignal
   concurrency?: number
@@ -73,10 +74,10 @@ function resolveSession(options: UploadImageOptions): AccountSession {
   })
 }
 
-function normalizeImage(pending: PendingImage): NormalizedImage {
+function normalizeImage(pending: InlineImage): NormalizedImage {
   const ext = SUPPORTED_INLINE_IMAGE_MIME_EXT[pending.mime]
   if (ext === undefined) {
-    throw stepFailure('检查类型', `不支持的图片类型 ${pending.mime}（只支持 png / jpeg / jpg / webp）`)
+    throw new DoubaoUpstreamError(`图片上传（检查类型）失败：不支持的图片类型 ${pending.mime}（只支持 png / jpeg / jpg / webp）`, undefined, false, { kind: 'invalid_request', httpStatus: 400, local: true })
   }
   const bytes = Buffer.isBuffer(pending.bytes) ? pending.bytes : Buffer.from(pending.bytes)
   const name = pending.name ?? `image.${ext}`
@@ -119,13 +120,14 @@ async function runConcurrentPool<T>(
 
 /** Upload a batch of `InlineImage` payloads for one turn. */
 export async function uploadImages(
-  pendingList: readonly PendingImage[],
+  pendingList: readonly InlineImage[],
   options: UploadImageOptions = {},
 ): Promise<DoubaoAttachment[]> {
   if (pendingList.length === 0) return []
+  assertInlineImagesWithinLimits(pendingList)
   const normalized = pendingList.map(normalizeImage)
   const session = resolveSession(options)
-  const capturedEpoch = session.getEpoch()
+  const capturedEpoch = options.capturedEpoch ?? session.getEpoch()
 
   try {
     session.assertNotInRiskCircuit()
@@ -149,6 +151,7 @@ export async function uploadImages(
   const ctx: UploadRunContext = {
     session,
     capturedEpoch,
+    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
     signal: combinedSignal,
     abortAll: (reason) => {
       if (!turnAbort.signal.aborted) turnAbort.abort(reason)
@@ -214,14 +217,4 @@ export async function uploadImages(
     })
   }
   return attachments
-}
-
-/** Upload a single image (delegates to `uploadImages`). */
-export async function uploadImage(
-  pending: PendingImage,
-  options: UploadImageOptions = {},
-): Promise<DoubaoAttachment> {
-  const [attachment] = await uploadImages([pending], options)
-  if (attachment === undefined) throw stepFailure('上传图片', '未返回附件元数据')
-  return attachment
 }

@@ -1,10 +1,11 @@
 /**
  * Lane B `tool_local` responder for TaskMode (`Agent-GeneralTask`) turns
- * (ADR-0001, Spec §2.2, Adversarial Review Log #1 & #3).
+ * (ADR-0001, Spec §2.2, Adversarial Review Log #1 & #3, Rework #39).
  *
+ *   - Routes HTTP through `AccountSession.requestApi()` (private `doubao-http.ts`).
  *   - Queue-free: never acquires Lane A `withTurnSlot` (zero deadlock).
- *   - Bound to `AbortSignal.any([turnSignal, epochSignal])` so relogin or
- *     cancellation immediately terminates polling.
+ *   - Bound to `AbortSignal.any([turnSignal, epochSignal])` so relogin,
+ *     bounded timeout, or cancellation immediately terminates polling.
  *   - On `710022004`: immediately opens RiskCircuit (`capturedEpoch`) and
  *     aborts the turn via `onFatalError`.
  *   - On `710012001` (or HTTP 401/403): immediately calls
@@ -13,13 +14,15 @@
  *   - Distinguishes normal "not ready" polling code (`710010702`) from
  *     unexpected errors: `710010702` never increments the consecutive error
  *     counter; unexpected errors use exponential backoff with a hard cap of 5.
+ *   - Ack resilience (#39): once valid DSH tool calls are parsed, transient
+ *     non-risk / non-auth failures on `upload_command_result` or `msg/complete`
+ *     never discard the bridged tool calls.
  *
  * @module dsh-doubao-connect/infra/upstream/tool-local-responder
  */
 import {
   isTaskBookkeeping,
   taskWorkspaceOperationsToDshCalls,
-  unsupportedLocalTaskResult,
   type EmulatedToolCall,
   type InboundTool,
 } from '../../domain/tools/index.ts'
@@ -33,14 +36,17 @@ import {
   TOOL_LOCAL_UPLOAD_ENDPOINT,
 } from '../../domain/wire/index.ts'
 import {
+  RiskCircuitBlockedError,
   type AccountSession,
   type DoubaoCredentials,
+  type DoubaoHttpResult,
 } from '../account/index.ts'
 import { applyTaskBookkeeping, logTaskBridgeFailure } from './task-env.ts'
 
 export const DEFAULT_TOOL_LOCAL_POLL_MS = 180
 export const DEFAULT_TOOL_LOCAL_BACKOFF_BASE_MS = 250
 export const MAX_CONSECUTIVE_TOOL_LOCAL_ERRORS = 5
+const TOOL_LOCAL_HTTP_TIMEOUT_MS = 15_000
 
 /** Codes indicating the server simply has not created `seq` yet (normal polling). */
 const NORMAL_NOT_READY_CODES = new Set<number>([CODE_TASK_RUNTIME_UNAVAILABLE])
@@ -54,6 +60,7 @@ export interface ToolLocalResponderOptions {
   declaredTools: readonly InboundTool[]
   onToolCalls: (calls: EmulatedToolCall[]) => void
   onFatalError?: (error: DoubaoUpstreamError) => void
+  onActivity?: () => void
   credentials?: DoubaoCredentials
   workspaceRoot?: string
   pollIntervalMs?: number
@@ -80,6 +87,7 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 interface PostOutcome {
   ok: boolean
+  fatal?: boolean
   httpStatus?: number
   payload?: Record<string, unknown>
 }
@@ -96,6 +104,7 @@ export async function runToolLocalResponder(
     declaredTools,
     onToolCalls,
     onFatalError,
+    onActivity,
     workspaceRoot,
   } = options
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_TOOL_LOCAL_POLL_MS
@@ -103,8 +112,6 @@ export async function runToolLocalResponder(
   const maxConsecutiveErrors = options.maxConsecutiveErrors ?? MAX_CONSECUTIVE_TOOL_LOCAL_ERRORS
   const sleep = options.sleep ?? abortableSleep
 
-  const creds = options.credentials ?? session.getCredentials()
-  const msToken = creds.pairs.get('msToken')
   const fp = session.getFingerprint()
   const deviceId = fp?.query?.device_id ?? ''
   const aid = fp?.query?.aid ?? ''
@@ -135,50 +142,61 @@ export async function runToolLocalResponder(
     onFatalError?.(err)
   }
 
-  const postToolJson = async (endpoint: string, payload: unknown): Promise<PostOutcome> => {
-    const url = session.buildApiQueryUrl(endpoint, msToken)
-    const headers = session.buildApiHeaders(
-      {
-        'content-type': 'application/json',
-        accept: 'application/json, text/plain, */*',
-      },
-      options.credentials,
-    )
-    delete headers['last-event-id']
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal,
-    })
-    session.absorbSetCookies(capturedEpoch, res.headers)
-    if (res.status === 401 || res.status === 403) {
-      triggerSessionDead(`Doubao tool_local HTTP ${res.status}`, res.status)
-      return { ok: false, httpStatus: res.status }
-    }
-    const text = await res.text()
-    if (!res.ok) return { ok: false, httpStatus: res.status }
+  const postToolJson = async (endpoint: string, payload: Record<string, unknown>): Promise<PostOutcome> => {
+    let res: DoubaoHttpResult<Record<string, unknown>>
     try {
-      const parsed = JSON.parse(text) as Record<string, unknown>
-      return { ok: true, httpStatus: res.status, payload: parsed }
-    } catch {
-      return { ok: false, httpStatus: res.status }
+      res = await session.requestApi<Record<string, unknown>>({
+        endpoint,
+        method: 'POST',
+        body: payload,
+        extraHeaders: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/plain, */*',
+        },
+        stripHeaders: ['last-event-id'],
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+        capturedEpoch,
+        signal,
+        timeoutMs: TOOL_LOCAL_HTTP_TIMEOUT_MS,
+        respectRiskCircuit: true,
+        invalidateOnAuthFailure: false,
+      })
+    } catch (error) {
+      if (error instanceof RiskCircuitBlockedError) {
+        onFatalError?.(
+          new DoubaoUpstreamError(error.message, CODE_RATE_LIMITED, true, {
+            kind: 'rate_limited',
+            local: true,
+          }),
+        )
+        return { ok: false, fatal: true }
+      }
+      throw error
     }
+
+    if (res.riskTriggered) {
+      triggerRiskCircuit(res.businessMessage)
+      return { ok: false, fatal: true, httpStatus: res.httpStatus }
+    }
+    if (res.sessionDead) {
+      const authStatus = res.httpStatus === 401 || res.httpStatus === 403 ? res.httpStatus : undefined
+      triggerSessionDead(
+        authStatus !== undefined ? `Doubao tool_local HTTP ${authStatus}` : res.businessMessage,
+        authStatus,
+      )
+      return { ok: false, fatal: true, httpStatus: res.httpStatus }
+    }
+    if (!res.ok || res.payload === undefined) {
+      return { ok: false, httpStatus: res.httpStatus }
+    }
+    return { ok: true, httpStatus: res.httpStatus, payload: res.payload }
   }
 
-  const checkControlCode = (payload: Record<string, unknown> | undefined): 'fatal' | 'ok' | 'not_ready' | 'error' => {
-    if (payload === undefined) return 'error'
-    const code = typeof payload.code === 'number' ? payload.code : undefined
-    const msg = typeof payload.msg === 'string' ? payload.msg : typeof payload.message === 'string' ? payload.message : undefined
+  const checkControlCode = (outcome: PostOutcome): 'fatal' | 'ok' | 'not_ready' | 'error' => {
+    if (outcome.fatal === true) return 'fatal'
+    if (!outcome.ok || outcome.payload === undefined) return 'error'
+    const code = typeof outcome.payload.code === 'number' ? outcome.payload.code : undefined
     if (code === 0) return 'ok'
-    if (code === CODE_RATE_LIMITED) {
-      triggerRiskCircuit(msg)
-      return 'fatal'
-    }
-    if (code === CODE_SESSION_DEAD) {
-      triggerSessionDead(msg)
-      return 'fatal'
-    }
     if (code !== undefined && NORMAL_NOT_READY_CODES.has(code)) {
       return 'not_ready'
     }
@@ -207,7 +225,7 @@ export async function runToolLocalResponder(
     }
 
     if (signal.aborted) break
-    const status = outcome.ok ? checkControlCode(outcome.payload) : 'error'
+    const status = checkControlCode(outcome)
     if (status === 'fatal') return localOperationRejected
 
     if (status === 'error') {
@@ -217,7 +235,6 @@ export async function runToolLocalResponder(
       continue
     }
 
-    // Either code === 0 or normal not-ready (710010702): reset consecutive error count
     consecutiveErrors = 0
 
     const data = outcome.payload?.data as { msgs?: Array<Record<string, unknown>> } | undefined
@@ -228,6 +245,7 @@ export async function runToolLocalResponder(
       const agentFinished = body?.agent_finished
 
       if (cmdCall !== undefined) {
+        onActivity?.()
         let inputObj: Record<string, unknown> = {}
         try {
           inputObj = JSON.parse(typeof cmdCall.input === 'string' ? cmdCall.input : '{}') as Record<string, unknown>
@@ -256,9 +274,9 @@ export async function runToolLocalResponder(
                 workspace_ready: applied.ok,
               },
             })
-            if (!uploaded.ok || checkControlCode(uploaded.payload) !== 'ok') return localOperationRejected
+            if (checkControlCode(uploaded) !== 'ok') return localOperationRejected
             const completed = await postToolJson(TOOL_LOCAL_COMPLETE_ENDPOINT, { msg_id: msgId })
-            if (!completed.ok || checkControlCode(completed.payload) !== 'ok') return localOperationRejected
+            if (checkControlCode(completed) !== 'ok') return localOperationRejected
           } catch {
             return localOperationRejected
           }
@@ -277,7 +295,8 @@ export async function runToolLocalResponder(
             mapped.reason,
           )
         }
-        unsupportedLocalTaskResult(inputObj, handoffReason)
+        let ackFatal = false
+        let ackSucceeded = false
         try {
           const uploaded = await postToolJson(TOOL_LOCAL_UPLOAD_ENDPOINT, {
             device_id: deviceId,
@@ -297,16 +316,27 @@ export async function runToolLocalResponder(
               workspace_ready: false,
             },
           })
-          if (!uploaded.ok || checkControlCode(uploaded.payload) !== 'ok') return localOperationRejected
-          const completed = await postToolJson(TOOL_LOCAL_COMPLETE_ENDPOINT, { msg_id: msgId })
-          if (!completed.ok || checkControlCode(completed.payload) !== 'ok') return localOperationRejected
+          const uploadStatus = checkControlCode(uploaded)
+          if (uploadStatus === 'fatal') {
+            ackFatal = true
+          } else if (uploadStatus === 'ok') {
+            const completed = await postToolJson(TOOL_LOCAL_COMPLETE_ENDPOINT, { msg_id: msgId })
+            const completeStatus = checkControlCode(completed)
+            if (completeStatus === 'fatal') {
+              ackFatal = true
+            } else if (completeStatus === 'ok') {
+              ackSucceeded = true
+            }
+          }
         } catch {
-          return localOperationRejected
+          // Transient upload/complete failure: preserve valid bridged DSH tool calls below.
         }
+        if (ackFatal) return localOperationRejected
         if (mapped.calls.length > 0) {
           onToolCalls(mapped.calls)
           return true
         }
+        if (!ackSucceeded) return localOperationRejected
         seq += 1
         continue
       }
