@@ -2,7 +2,7 @@
  * Stateless view sections for DoubaoQuotaCard.
  */
 import type { ReactElement } from 'react'
-import { formatCompactTokens } from './contract.ts'
+import { formatCompactTokens } from '../shared/index.ts'
 import { formatLatencyMs, formatRatePercent } from './card-api.ts'
 import { QuotaBar } from './QuotaBar.tsx'
 import type { QuotaCardController } from './useQuotaCardController.ts'
