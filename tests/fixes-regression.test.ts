@@ -10,7 +10,7 @@ import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/acco
 import { createTestUpstream } from './helpers/test-session.ts'
 const streamChat: ReturnType<typeof createTestUpstream>['streamChat'] = (prompt, opts) => createTestUpstream().streamChat(prompt, opts)
 import { evaluateQuotaExhausted } from '../src/infra/quota/index.ts'
-import { invalidateDiscovery, liveModels, parseBriefListResponse, readPreferencesEntries, refreshDiscovery } from '../src/infra/discovery/index.ts'
+import { createModelDiscovery, parseBriefListResponse } from '../src/infra/discovery/index.ts'
 import { setProfileOverride } from '../src/infra/account/index.ts'
 import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
 import { registerDoubaoCatalogRoute, WRITE_HEADER } from '../src/app/status/index.ts'
@@ -52,10 +52,6 @@ function frame(event: string, data: unknown): string {
 
 let tempDirs: string[] = []
 let shims: Array<{ close: () => Promise<void> }> = []
-
-beforeEach(() => {
-  invalidateDiscovery()
-})
 
 afterEach(async () => {
   vi.unstubAllGlobals()
@@ -385,9 +381,10 @@ describe('model discovery and catalog completeness regressions', () => {
       },
     })
     setProfileOverride(profile)
-    const entries = readPreferencesEntries()
-    expect(entries.map((e) => e.key)).toEqual(['0', 'person-deepseek-v4-pro-ga-260813'])
-    expect(liveModels().map((m) => m.id)).toContain('person-deepseek-v4-pro-ga-260813')
+    const discovery = createModelDiscovery({ listProfileDirs: () => [profile] })
+    const ids = discovery.list().map((m) => m.id)
+    expect(ids).toContain('0')
+    expect(ids).toContain('person-deepseek-v4-pro-ga-260813')
   })
 
   it('invokes onBaseUrlReady once shim port settles so adapter updates models from []', async () => {
@@ -464,9 +461,12 @@ describe('model discovery and catalog completeness regressions', () => {
     expect(payload.models.map((m) => m.id)).toContain('extra-1')
   })
 
-  it('falls back gracefully in refreshDiscovery when offline without throwing', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down') }))
-    const models = await refreshDiscovery({ force: true })
+  it('falls back gracefully in ModelDiscovery.refresh when offline without throwing', async () => {
+    const discovery = createModelDiscovery({
+      listProfileDirs: () => [],
+      fetchBriefList: async () => { throw new Error('network down') },
+    })
+    const models = await discovery.refresh({ force: true })
     expect(models.length).toBeGreaterThanOrEqual(DOUBAO_MODELS.length)
   })
 })

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationStore } from '../src/domain/session/index.ts'
 import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
 import { SingleAccountSessionProvider } from '../src/infra/account/index.ts'
-import { fetchBriefListHttp, invalidateDiscovery, refreshDiscovery } from '../src/infra/discovery/index.ts'
+import { createModelDiscovery } from '../src/infra/discovery/index.ts'
 import { fetchQuota } from '../src/infra/quota/index.ts'
 import { uploadImages } from '../src/infra/upload/index.ts'
 import { UpstreamTransport, probeAccount } from '../src/infra/upstream/index.ts'
@@ -27,7 +27,6 @@ describe('Wave 1A (#31): AccountSession unification, RiskCircuit & Lane A upload
   })
 
   afterEach(() => {
-    invalidateDiscovery()
     vi.unstubAllGlobals()
     rmSync(tempDir, { recursive: true, force: true })
   })
@@ -48,7 +47,7 @@ describe('Wave 1A (#31): AccountSession unification, RiskCircuit & Lane A upload
     expect(url.searchParams.get('msToken')).toBe('rotated-ms-999')
   })
 
-  it('opens RiskCircuit on quota 710022004, blocks non-force probes with 0 network calls, and clears on force success', async () => {
+  it('opens RiskCircuit on quota 710022004, blocks non-force probes with 0 network calls, and never clears RiskCircuit via quota', async () => {
     const session = makeTestSession({
       tag: 'quota',
       tempDir,
@@ -88,54 +87,70 @@ describe('Wave 1A (#31): AccountSession unification, RiskCircuit & Lane A upload
     expect(blockedProbe.ok).toBe(false)
     expect(calls).toBe(1)
 
-    // Force quota probe succeeds and automatically clears RiskCircuit
+    // Force quota probe succeeds but MUST NOT clear RiskCircuit (ADR-0001 §3)
     const recovered = await fetchQuota({ session, force: true })
     expect(recovered.error).toBeUndefined()
     expect(recovered.plan).toBe('Pro')
-    expect(session.isRiskCircuitOpen()).toBe(false)
+    expect(session.isRiskCircuitOpen()).toBe(true)
     expect(calls).toBe(2)
+    // Only relogin explicitly clears RiskCircuit
+    session.onRelogin()
+    expect(session.isRiskCircuitOpen()).toBe(false)
   })
 
-  it('wires fetchBriefListHttp & refreshDiscovery into AccountSession rotated msToken, Set-Cookie absorption, and RiskCircuit', async () => {
+  it('wires ModelDiscovery into AccountSession rotated msToken, Set-Cookie absorption, and RiskCircuit', async () => {
+    let seenUrl = ''
+    let seenCookie = ''
+    let calls = 0
     const session = makeTestSession({
       tag: 'discovery',
       tempDir,
       credentials: makeTestCredentials('disc', 'initial-disc-ms'),
       riskCooldownMs: 60_000,
+      fetch: async (input, init) => {
+        calls += 1
+        seenUrl = String(input)
+        seenCookie = String((init?.headers as Record<string, string>)?.cookie ?? '')
+        if (calls === 1) {
+          return jsonResponse(
+            {
+              code: 0,
+              data: {
+                entry_list: [{
+                  action_bar_key: 'coco_deep_thinking',
+                  active_switch_conf: {
+                    menu_conf_v2: {
+                      model_list: {
+                        item_list: [{ model_item_key: 'person-test-1', name: 'Test 1', default_mode: '3' }],
+                      },
+                    },
+                  },
+                }],
+              },
+            },
+            { headers: { 'x-ms-token': 'next-disc-ms', 'set-cookie': 'ttwid=fresh-ttwid; Path=/' } },
+          )
+        }
+        return jsonResponse({ code: 710022004, msg: 'brief_list slider required' })
+      },
     })
     session.absorbSetCookies(session.getEpoch(), new Headers({ 'x-ms-token': 'rotated-disc-ms' }))
+    const discovery = createModelDiscovery({ session, listProfileDirs: () => [] })
 
-    let seenUrl = ''
-    let seenCookie = ''
-    let calls = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
-      calls += 1
-      seenUrl = String(input)
-      seenCookie = String((init?.headers as Record<string, string>)?.cookie ?? '')
-      if (calls === 1) {
-        return jsonResponse(
-          { code: 0, data: { action_bar_list: [] } },
-          { headers: { 'x-ms-token': 'next-disc-ms', 'set-cookie': 'ttwid=fresh-ttwid; Path=/' } },
-        )
-      }
-      return jsonResponse({ code: 710022004, msg: 'brief_list slider required' })
-    }))
-
-    const first = await fetchBriefListHttp(session)
-    expect(first).toEqual({ code: 0, data: { action_bar_list: [] } })
+    const first = await discovery.refresh({ force: true })
+    expect(first.some((m) => m.id === 'person-test-1')).toBe(true)
     expect(new URL(seenUrl).searchParams.get('msToken')).toBe('rotated-disc-ms')
     expect(seenCookie).toContain('msToken=rotated-disc-ms')
     expect(session.getEffectiveMsToken()).toBe('next-disc-ms')
     expect(session.buildApiHeaders().cookie).toContain('ttwid=fresh-ttwid')
 
-    // 710022004 opens RiskCircuit and returns undefined
-    const limited = await fetchBriefListHttp(session)
-    expect(limited).toBeUndefined()
+    // 710022004 opens RiskCircuit
+    await discovery.refresh({ force: true })
     expect(session.isRiskCircuitOpen()).toBe(true)
     expect(calls).toBe(2)
 
-    // Subsequent refreshDiscovery with open RiskCircuit makes ZERO upstream calls
-    await refreshDiscovery({ force: true, session })
+    // Subsequent refresh with open RiskCircuit makes ZERO upstream calls
+    await discovery.refresh({ force: true })
     expect(calls).toBe(2)
   })
 

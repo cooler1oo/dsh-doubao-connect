@@ -59,6 +59,7 @@ export function makeTestSession(options: {
   riskCooldownMs?: number
   minIntervalMs?: number
   jitterMaxMs?: number
+  fetch?: AccountSessionOptions['fetch']
 }): AccountSession {
   const creds = options.credentials ?? TEST_CREDS
   const fp = options.fingerprint === null ? undefined : (options.fingerprint ?? TEST_FINGERPRINT)
@@ -70,6 +71,7 @@ export function makeTestSession(options: {
     ...(options.riskCooldownMs === undefined ? {} : { riskCooldownMs: options.riskCooldownMs }),
     minIntervalMs: options.minIntervalMs ?? 0,
     jitterMaxMs: options.jitterMaxMs ?? 0,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   })
 }
 

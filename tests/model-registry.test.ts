@@ -117,7 +117,7 @@ describe('infra/discovery', () => {
     expect(DOUBAO_IMAGE_MODEL_NAME).toBe(DEFAULT_IMAGE_MODEL_NAME)
   })
 
-  it('merges HTTP brief_list over Preferences cache and respects invalidate()', async () => {
+  it('merges HTTP brief_list over Preferences cache and respects force refresh', async () => {
     const profileDir = join(dir, 'User Data')
     mkdirSync(join(profileDir, 'Default'), { recursive: true })
     const cacheBlob = JSON.stringify({
@@ -181,9 +181,8 @@ describe('infra/discovery', () => {
     await discovery.refresh()
     expect(httpCalls).toBe(1)
 
-    // After invalidate: re-fetches HTTP
-    discovery.invalidate()
-    await discovery.refresh()
+    // Force refresh bypasses TTL and re-fetches HTTP
+    await discovery.refresh({ force: true })
     expect(httpCalls).toBe(2)
   })
 })
