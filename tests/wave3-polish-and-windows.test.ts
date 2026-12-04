@@ -234,9 +234,9 @@ describe('Wave 3 (#35): ModelRegistry narrowing, vision limits/moderation & Wind
     )
     expect(spawnSyncMock).toHaveBeenCalledTimes(1)
     expect(spawnSyncMock).toHaveBeenCalledWith(
-      'taskkill',
+      expect.stringMatching(/\\System32\\taskkill\.exe$/i),
       ['/PID', '43210', '/T', '/F'],
-      expect.objectContaining({ stdio: 'ignore', windowsHide: true }),
+      expect.objectContaining({ stdio: 'ignore', windowsHide: true, timeout: expect.any(Number) }),
     )
     expect(killMock).not.toHaveBeenCalled()
 
