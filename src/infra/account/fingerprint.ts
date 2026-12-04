@@ -21,9 +21,6 @@ export interface WebFingerprint {
   query: Record<string, string>
 }
 
-/** Legacy alias preserved for existing callers during expand-contract. */
-export type BrowserFingerprint = WebFingerprint
-
 export const FINGERPRINT_MISSING_CODE = 'fingerprint_missing' as const
 
 export class FingerprintMissingError extends Error {

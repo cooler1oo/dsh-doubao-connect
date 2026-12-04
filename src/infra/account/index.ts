@@ -55,7 +55,6 @@ export {
   requireWebFingerprint,
   sanitizeFingerprintQuery,
   writeBrowserFingerprint,
-  type BrowserFingerprint,
   type WebFingerprint,
 } from './fingerprint.ts'
 
@@ -87,6 +86,7 @@ export {
   readFingerprintViaCdp,
   sleep,
   terminateBrowser,
+  verifySessionViaCdp,
   waitForChatTarget,
   waitForDevtools,
   type CdpCookie,
@@ -140,6 +140,9 @@ export {
   TurnSlotReentrancyError,
   abortableSleep,
   type AccountSessionOptions,
+  type DoubaoApiRequestOptions,
+  type DoubaoHttpResult,
+  type DoubaoRawRequestOptions,
   type TurnLease,
 } from './account-session.ts'
 

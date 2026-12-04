@@ -365,3 +365,45 @@ export async function captureFingerprintFromPort(
     return undefined
   }
 }
+
+/**
+ * Probe session liveness inside the logged-in Doubao browser page context via CDP
+ * `Runtime.evaluate`, reusing the page's own origin, cookies, and identity without
+ * any hardcoded query parameters or bare Node HTTP requests (ADR-0001).
+ */
+export async function verifySessionViaCdp(
+  port: number,
+  timeoutMs = 5_000,
+): Promise<'valid' | 'rejected' | 'unknown'> {
+  try {
+    const budget = Math.max(1_000, timeoutMs)
+    const pageWs = await waitForChatTarget(port, Date.now() + Math.min(budget, 2_500))
+    if (pageWs === undefined) return 'unknown'
+    const expression = `(async () => {
+      try {
+        const res = await fetch('/passport/account/info/v2/', {
+          method: 'GET',
+          credentials: 'include',
+          headers: { accept: 'application/json, text/plain, */*' },
+        });
+        if (res.status === 401 || res.status === 403) return 'rejected';
+        if (!res.ok) return 'unknown';
+        const data = await res.json();
+        return typeof data?.data?.name === 'string' && data.data.name !== '' ? 'valid' : 'rejected';
+      } catch {
+        return 'unknown';
+      }
+    })()`
+    const evalResult = await cdpCommand(
+      pageWs,
+      'Runtime.evaluate',
+      { expression, awaitPromise: true, returnByValue: true },
+      budget,
+    )
+    const value = (evalResult.result as { value?: unknown } | undefined)?.value
+    if (value === 'valid' || value === 'rejected' || value === 'unknown') return value
+    return 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
