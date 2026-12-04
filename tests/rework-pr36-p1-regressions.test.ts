@@ -440,6 +440,8 @@ describe('P1 post-recheck: regressed SSE snapshots & active Lane B trailing tool
     const encoder = new TextEncoder()
     let ackSeq0Sent = false
     let ackCalls = 0
+    let resolveSeq1Started!: () => void
+    const seq1Started = new Promise<void>((resolve) => { resolveSeq1Started = resolve })
     try {
       const fetchMock = vi.fn(async (input: string | URL) => {
         const url = String(input)
@@ -448,8 +450,11 @@ describe('P1 post-recheck: regressed SSE snapshots & active Lane B trailing tool
             new ReadableStream<Uint8Array>({
               async start(controller) {
                 controller.enqueue(encoder.encode(sseFrame('SSE_ACK', { ack_client_meta: { conversation_id: 'c-tail' } })))
-                // Wait until Lane B finishes seq:0 bookkeeping (laneBSawActivity = true), then end SSE normally
-                await new Promise((r) => setTimeout(r, 40))
+                controller.enqueue(encoder.encode(sseFrame('STREAM_CHUNK', {
+                  content: { content_block: [{ block_type: 10000, content: { text_block: { text: 'working' } } }] },
+                })))
+                // Wait until Lane B has completed seq:0 bookkeeping and entered seq:1 poll, then end SSE normally
+                await seq1Started
                 controller.enqueue(encoder.encode(sseFrame('SSE_REPLY_END', {})))
                 controller.close()
               },
@@ -470,7 +475,7 @@ describe('P1 post-recheck: regressed SSE snapshots & active Lane B trailing tool
                       id: 'init_agent_workspace',
                       input: JSON.stringify({
                         request_id: 'req-0',
-                        operations: [{ type: 'mkdir', path: '.sessions/task-1' }],
+                        operations: [{ type: 'ensure_dir', path: '.sessions/task-1' }],
                       }),
                     },
                   },
@@ -478,8 +483,9 @@ describe('P1 post-recheck: regressed SSE snapshots & active Lane B trailing tool
               },
             })
           }
+          resolveSeq1Started()
           // Trailing seq:1 arrives slightly after SSE_REPLY_END
-          await new Promise((r) => setTimeout(r, 60))
+          await new Promise((r) => setTimeout(r, 40))
           return jsonResponse({
             code: 0,
             data: {
