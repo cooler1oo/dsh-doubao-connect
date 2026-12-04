@@ -2,24 +2,25 @@
  * Lane C account reachability probe that does not consume inference quota
  * (`src/infra/upstream/account-probe.ts`, ADR-0001).
  *
+ *   - Routes HTTP through `AccountSession.requestApi()` (private `doubao-http.ts`).
  *   - Respects active `RiskCircuit` unless `force: true` (0 upstream calls).
+ *   - Checks HTTP status before reading JSON payload, while still honoring
+ *     extracted `710022004` risk codes.
  *   - Catches `FingerprintMissingError` and returns structured `fingerprint_missing`.
- *   - Opens `RiskCircuit` on `710022004`; clears it on healthy signed-in reply.
+ *   - Opens `RiskCircuit` on `710022004`; NEVER clears `RiskCircuit` (ADR-0001 §3).
  *
  * @module dsh-doubao-connect/infra/upstream/account-probe
  */
-import { ACCOUNT_ENDPOINT, CODE_RATE_LIMITED } from '../../domain/wire/index.ts'
+import { ACCOUNT_ENDPOINT } from '../../domain/wire/index.ts'
 import {
+  AccountSession,
   FingerprintMissingError,
-  buildApiHeaders,
-  buildApiQueryUrl,
-  readAccountFingerprint,
-  type AccountSession,
   type DoubaoCredentials,
 } from '../account/index.ts'
 
 export interface ProbeAccountOptions {
   force?: boolean
+  signal?: AbortSignal
 }
 
 export interface ProbeAccountResult {
@@ -36,8 +37,12 @@ export async function probeAccount(
   options: ProbeAccountOptions = {},
 ): Promise<ProbeAccountResult> {
   if (!credentials.ok) return { ok: false, detail: credentials.reason ?? 'no credentials' }
-  if (session !== undefined && session.isRiskCircuitOpen() && options.force !== true) {
-    const remainingMs = session.riskCircuitRemainingMs()
+  const activeSession = session ?? new AccountSession({
+    accountId: 'ephemeral-probe',
+    loadCredentials: () => credentials,
+  })
+  if (activeSession.isRiskCircuitOpen() && options.force !== true) {
+    const remainingMs = activeSession.riskCircuitRemainingMs()
     const remainingMin = Math.max(1, Math.ceil(remainingMs / 60_000))
     return {
       ok: false,
@@ -46,45 +51,35 @@ export async function probeAccount(
       detail: `豆包风控冷却中（剩余约 ${remainingMin} 分钟），已跳过账号探测。`,
     }
   }
-  const capturedEpoch = session?.getEpoch()
+  const capturedEpoch = activeSession.getEpoch()
   try {
-    const fingerprint = session?.getFingerprint() ?? readAccountFingerprint()
-    const url = session !== undefined
-      ? session.buildApiQueryUrl(ACCOUNT_ENDPOINT, undefined, credentials)
-      : buildApiQueryUrl(ACCOUNT_ENDPOINT, fingerprint, credentials.pairs.get('msToken'))
-    const headers = session !== undefined
-      ? session.buildApiHeaders(undefined, credentials)
-      : buildApiHeaders({
-          fingerprint,
-          cookieHeader: credentials.header,
-        })
-    delete headers['content-type']
-    delete headers['last-event-id']
-    const response = await fetch(url, { method: 'GET', headers })
-    if (session !== undefined && capturedEpoch !== undefined) {
-      session.absorbSetCookies(capturedEpoch, response.headers)
-    }
-    const payload = (await response.json()) as {
+    const res = await activeSession.requestApi<{
       code?: unknown
       msg?: unknown
       message?: unknown
       data?: { name?: string; is_blocked?: number }
-    }
-    if (!response.ok) return { ok: false, detail: `HTTP ${response.status}` }
-    if (payload.code === CODE_RATE_LIMITED) {
-      const msg = typeof payload.msg === 'string' && payload.msg !== ''
-        ? payload.msg
-        : typeof payload.message === 'string' ? payload.message : ''
-      const detail = `Doubao risk challenge (710022004)${msg ? `: ${msg}` : ''}`
-      if (session !== undefined && capturedEpoch !== undefined) {
-        session.openRiskCircuit(capturedEpoch, detail)
-      }
+    }>({
+      endpoint: ACCOUNT_ENDPOINT,
+      method: 'GET',
+      stripHeaders: ['content-type', 'last-event-id'],
+      credentials,
+      capturedEpoch,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      respectRiskCircuit: false,
+      invalidateOnAuthFailure: false,
+    })
+
+    if (res.riskTriggered) {
+      const detail = `Doubao risk challenge (710022004)${res.businessMessage ? `: ${res.businessMessage}` : ''}`
       return { ok: false, code: 'rate_limited', detail }
     }
-    if (payload.data?.name) {
-      if (session !== undefined && capturedEpoch !== undefined) {
-        session.clearRiskCircuit(capturedEpoch)
-      }
+    if (!res.ok) {
+      return { ok: false, detail: `HTTP ${res.httpStatus}` }
+    }
+    if (res.payload === undefined) {
+      return { ok: false, detail: 'invalid JSON response from server' }
+    }
+    if (res.payload.data?.name) {
       return { ok: true, detail: 'signed in' }
     }
     return { ok: false, detail: 'session rejected by server' }

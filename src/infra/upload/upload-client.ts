@@ -153,6 +153,7 @@ export async function uploadImages(
   const ctx: UploadRunContext = {
     session,
     capturedEpoch,
+    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
     signal: combinedSignal,
     abortAll: (reason) => {
       if (!turnAbort.signal.aborted) turnAbort.abort(reason)
