@@ -57,6 +57,10 @@ export const TITLE_PURPOSE = 'session-title'
 const DYNAMIC_INJECTION_TAGS = [
   'system-reminder',
   'hindsight_page_refresh',
+  'hindsight_pages',
+  'hindsight_knowledge',
+  'available_skills',
+  'mcp_catalog',
   'time-context',
   'runtime-context',
 ] as const
@@ -115,10 +119,8 @@ export function sessionKeyOf(
   }
   if (!Array.isArray(messages) || messages.length === 0) return undefined
   const opening = messages.find((message) => message?.role === 'user') ?? messages[0]
-  const text = typeof opening?.content === 'string'
-    ? opening.content
-    : JSON.stringify(opening?.content ?? '')
-  if (!text) return undefined
+  const text = normalizeContentForHash(opening?.content)
+  if (!text || text === '[]' || text === '""') return undefined
   return hashKey(`${opening?.role ?? 'user'}\u0000${text}`)
 }
 
@@ -142,13 +144,22 @@ export function resolveSessionKey(
  * stripping dynamic host-injected reminder/time/runtime blocks so transient
  * host metadata does not break multi-turn continuation.
  */
+/** Count non-system messages so system prompt additions/removals never shift slice indices. */
+export function countNonSystemMessages(messages: readonly InboundMessage[]): number {
+  let count = 0
+  for (const msg of messages) {
+    if ((msg?.role ?? 'user') !== 'system') count += 1
+  }
+  return count
+}
+
 export function messagesPrefixHash(
   messages: readonly InboundMessage[],
   count: number,
 ): string {
-  const limit = Math.min(Math.max(0, count), messages.length)
+  const limit = Math.max(0, count)
   const parts: string[] = []
-  for (let i = 0; i < limit; i += 1) {
+  for (let i = 0; i < messages.length && parts.length < limit; i += 1) {
     const msg = messages[i]
     const role = msg?.role ?? 'user'
     if (role === 'system') continue
@@ -161,7 +172,7 @@ export function messagesPrefixHash(
 /**
  * Whether this request continues the remembered conversation.
  *
- * Requires a stored conversation id AND a strictly longer transcript.
+ * Requires a stored conversation id AND a strictly longer non-system transcript.
  */
 export function isContinuation(
   messages: readonly InboundMessage[] | undefined,
@@ -169,7 +180,8 @@ export function isContinuation(
 ): state is SessionState {
   if (state === undefined) return false
   if (!Array.isArray(messages)) return false
-  if (messages.length <= state.messageCount) return false
+  const nonSystemCount = countNonSystemMessages(messages)
+  if (nonSystemCount <= state.messageCount) return false
   if (state.prefixHash !== undefined) {
     const count = state.prefixHashCount ?? state.messageCount
     if (messagesPrefixHash(messages, count) !== state.prefixHash) return false
@@ -178,14 +190,15 @@ export function isContinuation(
 }
 
 /**
- * The messages a continuation must actually send.
+ * The non-system messages a continuation must actually send (immune to system-message count drift).
  */
 export function continuationDelta<T extends InboundMessage>(
   messages: readonly T[],
   state: SessionState,
 ): T[] {
-  const from = Math.min(Math.max(state.messageCount, 0), messages.length)
-  return messages.slice(from)
+  const nonSystem = messages.filter((msg) => (msg?.role ?? 'user') !== 'system')
+  const from = Math.min(Math.max(state.messageCount, 0), nonSystem.length)
+  return nonSystem.slice(from)
 }
 
 /** Bounded, LRU-evicted, TTL'd store of conversation ids with `(accountId, epoch)` affinity. */

@@ -12,6 +12,7 @@ export {
   SESSION_TTL_MS,
   TITLE_PURPOSE,
   continuationDelta,
+  countNonSystemMessages,
   isContinuation,
   messagesPrefixHash,
   resolveSessionKey,

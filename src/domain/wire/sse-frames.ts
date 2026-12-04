@@ -135,10 +135,18 @@ function collectTelemetry(payload: unknown, target: DoubaoUpstreamTelemetry): vo
 }
 
 
+const PROGRESS_DATA_EVENTS = new Set<string>([
+  'FULL_MSG_NOTIFY',
+  'STREAM_MSG_NOTIFY',
+  'STREAM_CHUNK',
+  'CHUNK_DELTA',
+  'TASK_PROGRESS',
+])
+
 function hasMeaningfulValue(value: unknown): boolean {
   if (typeof value === 'string') return value.length > 0
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value) && value !== 0
+  if (typeof value === 'boolean') return value === true
   if (Array.isArray(value)) return value.some((item) => hasMeaningfulValue(item))
   if (value !== null && typeof value === 'object') {
     return Object.values(value as Record<string, unknown>).some((item) => hasMeaningfulValue(item))
@@ -149,7 +157,7 @@ function hasMeaningfulValue(value: unknown): boolean {
 /**
  * Whether an SSE frame represents genuine server progress that should refresh
  * the TaskMode activity timer (excludes timeout control frames, terminal frames,
- * and empty keepalive/no-op chunks).
+ * unknown heartbeats/keepalives, and empty/zero/false no-op chunks).
  */
 export function isProgressFrame(frame: StreamFrame): boolean {
   const name = frame.event ?? ''
@@ -157,22 +165,21 @@ export function isProgressFrame(frame: StreamFrame): boolean {
     return false
   }
   if (name === 'SSE_ACK') return true
+  if (!PROGRESS_DATA_EVENTS.has(name)) return false
   if (!frame.data) return false
   const payload = parseJsonObject(frame.data)
   if (payload === undefined) return false
   if (Object.keys(payload).length === 0) return false
-  if (name === 'STREAM_CHUNK' || name === 'CHUNK_DELTA') {
-    return hasMeaningfulValue(payload)
-  }
-  return true
+  return hasMeaningfulValue(payload)
 }
 
 type ChannelEmitMode = 'notify' | 'delta' | 'chunk'
+type ChannelStreamKind = 'unknown' | 'incremental' | 'cumulative'
 
 interface TextChannelState {
   emitted: string
   pendingNotify: string
-  cumulative: boolean
+  streamKind: ChannelStreamKind
 }
 
 function computeChannelDelta(
@@ -186,6 +193,7 @@ function computeChannelDelta(
   if (mode === 'delta') {
     // Pure incremental token delta (`CHUNK_DELTA`): never strip against `emitted`.
     channel.pendingNotify = ''
+    channel.streamKind = 'incremental'
   } else if (mode === 'notify') {
     // `STREAM_MSG_NOTIFY` carries a snapshot of the message so far.
     if (channel.emitted !== '' && piece.startsWith(channel.emitted)) {
@@ -200,21 +208,30 @@ function computeChannelDelta(
     const pending = channel.pendingNotify
     channel.pendingNotify = ''
     if (piece.startsWith(pending)) {
-      if (piece.length > pending.length) {
-        channel.cumulative = true
-        delta = piece.slice(pending.length)
-      } else {
-        channel.cumulative = true
-        delta = ''
-      }
+      channel.streamKind = 'cumulative'
+      delta = piece.length > pending.length ? piece.slice(pending.length) : ''
+    } else {
+      channel.streamKind = 'incremental'
     }
-  } else if (channel.emitted !== '' && piece.startsWith(channel.emitted)) {
-    if (piece.length > channel.emitted.length && channel.emitted.length > 1) {
-      channel.cumulative = true
+  } else if (channel.emitted !== '') {
+    if (channel.streamKind === 'incremental') {
+      // Already established as incremental: preserve verbatim (never swallow prefix).
+      delta = piece
+    } else if (channel.streamKind === 'cumulative') {
+      if (piece.startsWith(channel.emitted)) {
+        delta = piece.slice(channel.emitted.length)
+      } else {
+        channel.streamKind = 'incremental'
+        delta = piece
+      }
+    } else if (piece.startsWith(channel.emitted) && piece.length > channel.emitted.length) {
+      // First growth strictly extending the opening snapshot (including 1-char first frames).
+      channel.streamKind = 'cumulative'
       delta = piece.slice(channel.emitted.length)
-    } else if (channel.cumulative && piece.length === channel.emitted.length) {
-      // Trailing `is_finish` replay of an already-observed cumulative snapshot.
-      delta = ''
+    } else {
+      // Equal repeat or non-prefix continuation proves incremental chunk mode.
+      channel.streamKind = 'incremental'
+      delta = piece
     }
   }
 
@@ -231,8 +248,8 @@ export class StreamAssembler {
   private readonly blockState = createBlockCollectState()
   private readonly events = new Set<string>()
   private readonly telemetry: DoubaoUpstreamTelemetry = {}
-  private readonly answerChannel: TextChannelState = { emitted: '', pendingNotify: '', cumulative: false }
-  private readonly thinkingChannel: TextChannelState = { emitted: '', pendingNotify: '', cumulative: false }
+  private readonly answerChannel: TextChannelState = { emitted: '', pendingNotify: '', streamKind: 'unknown' }
+  private readonly thinkingChannel: TextChannelState = { emitted: '', pendingNotify: '', streamKind: 'unknown' }
   private conversationId: string | undefined
   private messageId: string | undefined
   private model: string | undefined

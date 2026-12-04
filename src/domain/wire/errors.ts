@@ -110,7 +110,6 @@ export function classifyDoubaoFailure(error: DoubaoUpstreamError): DoubaoErrorKi
 export function isRetryableFailure(error: unknown): boolean {
   if (!(error instanceof DoubaoUpstreamError)) return false
   if (error.transport) return true
-  if (error.code === CODE_TASK_RUNTIME_UNAVAILABLE) return true
   if (error.httpStatus !== undefined) return error.httpStatus >= 500
   return false
 }
