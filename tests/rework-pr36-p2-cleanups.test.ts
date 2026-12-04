@@ -19,6 +19,7 @@ import {
 } from '../src/domain/wire/index.ts'
 import { ConversationStore } from '../src/domain/session/index.ts'
 import { DoubaoStatsTracker } from '../src/domain/stats/index.ts'
+import { resolveChatUsage } from '../src/domain/tokens/index.ts'
 import {
   SingleAccountSessionProvider,
   cdpCommand,
@@ -175,5 +176,75 @@ describe('P2 cleanups regression suite', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true })
     }
+  })
+
+  it('counts cachedPrefixMessages against non-system messages in resolveChatUsage', () => {
+    const withHugeSystem = resolveChatUsage({
+      messages: [
+        { role: 'system', content: 'S'.repeat(800) },
+        { role: 'user', content: 'turn 1' },
+        { role: 'assistant', content: 'reply 1' },
+        { role: 'user', content: 'turn 2' },
+      ],
+      cachedPrefixMessages: 2,
+      answerText: 'ok',
+    })
+    const withoutSystem = resolveChatUsage({
+      messages: [
+        { role: 'user', content: 'turn 1' },
+        { role: 'assistant', content: 'reply 1' },
+        { role: 'user', content: 'turn 2' },
+      ],
+      cachedPrefixMessages: 2,
+      answerText: 'ok',
+    })
+    expect(withHugeSystem.cachedInputTokens).toBe(withoutSystem.cachedInputTokens)
+  })
+
+  it('marks local missing core cookies in UpstreamTransport with local:true', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'dsh-p2-local-cookie-'))
+    try {
+      const session = makeTestSession({ tag: 'p2-cookie', tempDir })
+      const transport = new UpstreamTransport()
+      const err = await session.withTurnSlot(undefined, (lease) =>
+        transport.sendTurn(lease, session, 'hi', {
+          taskMode: false,
+          credentials: { ok: true, header: '', pairs: new Map() },
+        }),
+      ).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(DoubaoUpstreamError)
+      expect((err as DoubaoUpstreamError).local).toBe(true)
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects cleanly when cdpCommand socket.send throws synchronously on open', async () => {
+    let closed = false
+    const listeners = new Map<string, Array<(ev: unknown) => void>>()
+    class ThrowingWebSocket {
+      constructor(_url: string) {
+        setTimeout(() => {
+          for (const fn of listeners.get('open') ?? []) fn({})
+        }, 5)
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      }
+      send() {
+        throw new Error('InvalidStateError: socket closing')
+      }
+      close() {
+        closed = true
+      }
+    }
+    vi.stubGlobal('WebSocket', ThrowingWebSocket)
+
+    const err = await cdpCommand('ws://127.0.0.1:9333/test', 'Storage.getCookies', {}, 5_000).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toContain('InvalidStateError')
+    expect(closed).toBe(true)
   })
 })

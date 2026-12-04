@@ -28,6 +28,7 @@ import {
   CODE_RATE_LIMITED,
   CODE_SESSION_DEAD,
   DoubaoUpstreamError,
+  StreamAssembler,
   classifyDoubaoFailure,
   isProgressFrame,
 } from '../src/domain/wire/index.ts'
@@ -39,6 +40,7 @@ import {
 import { createModelDiscovery } from '../src/infra/discovery/index.ts'
 import { UpstreamTransport } from '../src/infra/upstream/index.ts'
 import { DOUBAO_AUTH_PATH, registerDoubaoAuthRoute } from '../src/app/status/index.ts'
+import { postAuthLogin } from '../src/client/card-api.ts'
 import { DOUBAO_WRITE_HEADER } from '../src/shared/index.ts'
 import { jsonResponse, makeTestSession, sseFrame } from './helpers/test-session.ts'
 
@@ -135,6 +137,31 @@ describe('P1 RT-01: AccountSession.openApiStream() & UpstreamTransport unificati
     expect(err).toBeInstanceOf(DoubaoUpstreamError)
     expect((err as DoubaoUpstreamError).transport).toBe(true)
   })
+
+  it('does not abort an active SSE body stream that runs longer than headerTimeoutMs', async () => {
+    const encoder = new TextEncoder()
+    const sessionFetch = vi.fn(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(sseFrame('SSE_ACK', { ack_client_meta: { conversation_id: 'c-long' } })))
+          await new Promise((r) => setTimeout(r, 120))
+          controller.enqueue(encoder.encode(sseFrame('STREAM_CHUNK', {
+            content: { content_block: [{ block_type: 10000, content: { text_block: { text: 'survived' } } }] },
+          })))
+          controller.enqueue(encoder.encode(sseFrame('SSE_REPLY_END', {})))
+          controller.close()
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    ))
+    const session = makeTestSession({ tag: 'rt01-hdr-ok', tempDir, fetch: sessionFetch, credentials: VALID_CREDS })
+    const transport = new UpstreamTransport({ headerTimeoutMs: 50 })
+
+    const res = await session.withTurnSlot(undefined, (lease) =>
+      transport.sendTurn(lease, session, 'hi', { taskMode: false }),
+    )
+    expect(res.text).toBe('survived')
+  })
 })
 
 describe('P1 NEW-01: brief_list never invalidates epoch or wipes disk DPAPI credentials on 401/403', () => {
@@ -172,6 +199,7 @@ describe('P1 NEW-01: brief_list never invalidates epoch or wipes disk DPAPI cred
 describe('P1 RT-07: isProgressFrame rejects 0, false, and unknown heartbeat frames', () => {
   it('returns false for numeric 0, boolean false, and unknown heartbeat/ping events', () => {
     expect(isProgressFrame({ event: 'STREAM_CHUNK', data: JSON.stringify({ seq: 0, is_finish: false, text: '' }) })).toBe(false)
+    expect(isProgressFrame({ event: 'STREAM_CHUNK', data: JSON.stringify({ seq: 1, timestamp: 1700000000, is_finish: false, text: '' }) })).toBe(false)
     expect(isProgressFrame({ event: 'CHUNK_DELTA', data: JSON.stringify({ ok: false, count: 0 }) })).toBe(false)
     expect(isProgressFrame({ event: 'HEARTBEAT', data: JSON.stringify({ ts: 1700000000 }) })).toBe(false)
     expect(isProgressFrame({ event: 'PING', data: JSON.stringify({ pong: 'ok' }) })).toBe(false)
@@ -362,6 +390,133 @@ describe('P1 RT-11: failed/cancelled relogin while already signed in returns ok:
     expect(view.ok).toBe(false)
     expect(view.signedIn).toBe(true)
     expect(view.detail).toContain('用户关闭了登录窗口')
+  })
+
+  it('postAuthLogin returns HTTP 200 ok:false DoubaoAuthView with detail instead of throwing "HTTP 200"', async () => {
+    const fetchStub = vi.fn(async () => new Response(
+      JSON.stringify({ ok: false, signedIn: true, detail: '用户关闭了登录窗口' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ))
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const view = await postAuthLogin()
+      expect(view.ok).toBe(false)
+      expect(view.signedIn).toBe(true)
+      expect(view.detail).toBe('用户关闭了登录窗口')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('P1 post-recheck: regressed SSE snapshots & active Lane B trailing tool_local handoff', () => {
+  it('ignores regressed/out-of-order snapshots in notify and cumulative chunk modes without duplicating text', () => {
+    const emitted: string[] = []
+    const asm = new StreamAssembler({ onText: (d) => emitted.push(d) })
+    const chunk = (text: string) => ({
+      event: 'STREAM_CHUNK',
+      data: JSON.stringify({ content: { content_block: [{ block_type: 10000, content: { text_block: { text } } }] } }),
+    })
+    const notify = (text: string) => ({
+      event: 'STREAM_MSG_NOTIFY',
+      data: JSON.stringify({ content: { content_block: [{ block_type: 10000, content: { text_block: { text } } }] } }),
+    })
+
+    asm.handleFrame(chunk('Hello'))
+    asm.handleFrame(chunk('Hello World'))
+    // Stale shorter snapshot must be ignored and must not flip streamKind to incremental
+    asm.handleFrame(chunk('Hello'))
+    asm.handleFrame(chunk('Hello World!'))
+    asm.handleFrame(notify('Hello'))
+    asm.handleFrame(notify('Hello World!!'))
+    asm.handleFrame({ event: 'SSE_REPLY_END', data: '{}' })
+
+    expect(emitted.join('')).toBe('Hello World!!')
+    expect(asm.finalize().text).toBe('Hello World!!')
+  })
+
+  it('preserves trailing Lane B cmd_call when SSE ends normally after active tool_local bookkeeping', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'dsh-laneb-tail-'))
+    const encoder = new TextEncoder()
+    let ackSeq0Sent = false
+    let ackCalls = 0
+    try {
+      const fetchMock = vi.fn(async (input: string | URL) => {
+        const url = String(input)
+        if (url.includes('/chat/completion')) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              async start(controller) {
+                controller.enqueue(encoder.encode(sseFrame('SSE_ACK', { ack_client_meta: { conversation_id: 'c-tail' } })))
+                // Wait until Lane B finishes seq:0 bookkeeping (laneBSawActivity = true), then end SSE normally
+                await new Promise((r) => setTimeout(r, 40))
+                controller.enqueue(encoder.encode(sseFrame('SSE_REPLY_END', {})))
+                controller.close()
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          )
+        }
+        if (url.includes('/tool_local/msg/ack')) {
+          ackCalls += 1
+          if (!ackSeq0Sent) {
+            ackSeq0Sent = true
+            return jsonResponse({
+              code: 0,
+              data: {
+                msgs: [{
+                  body: {
+                    cmd_call: {
+                      id: 'init_agent_workspace',
+                      input: JSON.stringify({
+                        request_id: 'req-0',
+                        operations: [{ type: 'mkdir', path: '.sessions/task-1' }],
+                      }),
+                    },
+                  },
+                }],
+              },
+            })
+          }
+          // Trailing seq:1 arrives slightly after SSE_REPLY_END
+          await new Promise((r) => setTimeout(r, 60))
+          return jsonResponse({
+            code: 0,
+            data: {
+              msgs: [{
+                body: {
+                  cmd_call: {
+                    id: 'workspace_apply',
+                    input: JSON.stringify({
+                      request_id: 'req-1',
+                      operations: [{ type: 'write_file', path: 'note.txt', content: 'hello' }],
+                    }),
+                  },
+                },
+              }],
+            },
+          })
+        }
+        return jsonResponse({ code: 0, data: {} })
+      })
+
+      const session = makeTestSession({ tag: 'laneb-tail', tempDir, fetch: fetchMock, credentials: VALID_CREDS })
+      const transport = new UpstreamTransport()
+      const res = await session.withTurnSlot(undefined, (lease) =>
+        transport.sendTurn(lease, session, 'read README', {
+          taskMode: true,
+          workspaceRoot: tempDir,
+          declaredTools: [
+            { type: 'function', function: { name: 'write_file', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } } } } },
+          ],
+        }),
+      )
+
+      expect(ackCalls).toBeGreaterThanOrEqual(2)
+      expect(res.toolCalls?.length ?? 0).toBeGreaterThan(0)
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })
 
