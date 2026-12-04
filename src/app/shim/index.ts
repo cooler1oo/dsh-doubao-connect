@@ -7,19 +7,7 @@ import { DOUBAO_MODELS, type DoubaoModelInfo } from '../../domain/catalog/index.
 import { requestOptions as turnRequestOptions } from '../turn/index.ts'
 import { createLoopbackShim, type DoubaoShim, type DoubaoShimOptions } from './loopback-shim.ts'
 
-export {
-  LOOPBACK_HOSTS,
-  bearerMatches,
-  guardLoopbackStatusRequest,
-  hostIsLoopback,
-  hostnameOfHost,
-  isCrossSiteFetch,
-  isJsonContentType,
-  originIsLoopback,
-  singleHeader,
-  writeJson,
-  writeOpenAIError,
-} from './loopback-guard.ts'
+export { guardLoopbackStatusRequest } from './loopback-guard.ts'
 
 export {
   DOUBAO_STREAM_IDLE_TIMEOUT_MS,

@@ -211,7 +211,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           '图片上传失败：出于安全限制（防 SSRF），不支持抓取远程 http(s) 图片外链，请使用内联 data URL 上传本地图片。',
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 
@@ -221,7 +221,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           '图片上传失败：无法读取消息里的图片（只支持内联的 data URL 形式），请重新附上图片再发送。',
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 
@@ -233,7 +233,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
             `图片上传失败：SVG 文件超过 32 KiB 上限（当前 ${byteLength} 字节），请先导出为 PNG 或 WebP 后再发送。`,
             undefined,
             false,
-            { local: true },
+            { kind: 'invalid_request', httpStatus: 400, local: true },
           )
         }
         svgTexts.push({ xml, byteLength })
@@ -246,7 +246,7 @@ export function extractVisionFromMessages<T extends { role?: string; content?: u
           `图片上传（检查类型）失败：不支持的图片类型 ${parsed.mime}（只支持 png / jpeg / jpg / webp；SVG 文本直读上限 32 KiB）。`,
           undefined,
           false,
-          { local: true },
+          { kind: 'invalid_request', httpStatus: 400, local: true },
         )
       }
 

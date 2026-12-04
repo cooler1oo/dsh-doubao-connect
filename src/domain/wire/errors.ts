@@ -17,6 +17,7 @@ export type DoubaoErrorKind =
   | 'context_overflow'
   | 'content_blocked'
   | 'fingerprint_missing'
+  | 'invalid_request'
 
 /** The server's business code for "this session is not valid". */
 export const CODE_SESSION_DEAD = 710012001
@@ -125,6 +126,7 @@ export const KIND_STATUS: Readonly<Record<DoubaoErrorKind, number>> = {
   task_runtime_unavailable: 409,
   content_blocked: 400,
   fingerprint_missing: 412,
+  invalid_request: 400,
 }
 
 /** Map a Doubao failure class to the OpenAI `error.type` / `error.code` string. */
@@ -134,6 +136,7 @@ export function errorCodeFor(kind: DoubaoErrorKind, retryable: boolean): string 
   if (kind === 'quota_exhausted') return 'RATE_LIMIT'
   if (kind === 'content_blocked') return 'CONTENT_BLOCKED'
   if (kind === 'fingerprint_missing') return 'fingerprint_missing'
+  if (kind === 'invalid_request') return 'invalid_request'
   if (kind === 'network') return retryable ? 'TIMEOUT' : 'SERVER'
   return 'SERVER'
 }
@@ -162,6 +165,8 @@ export const DOUBAO_ERROR_HINTS: Readonly<Record<DoubaoErrorKind, string>> = {
     '这次请求的内容超过了豆包单次请求上限（256 KiB 的 UTF-8 文本，约 26 万 ASCII 字符）。请压缩上下文或缩短单条消息后重试；DSH 通常会自动压缩并重发。',
   fingerprint_missing:
     '缺少有效的网页身份指纹（WebFingerprint），已拒绝向上游发送请求以避免触发 710022004 风控。请重新扫码登录或运行 dsh-doubao-connect-doctor --fingerprint 抓取网页指纹。',
+  invalid_request:
+    '请求参数或附件格式无效，请检查消息内容或图片格式后重试。',
 }
 
 /** Whether a short text is Doubao's content-moderation notice rather than an answer. */
@@ -183,10 +188,14 @@ export function isRiskChallengeFailure(error: unknown): boolean {
 
 export function describeDoubaoFailure(error: unknown): string {
   if (error instanceof DoubaoUpstreamError) {
-    if (error.local) {
+    const kind = classifyDoubaoFailure(error)
+    if (error.local && kind === 'rate_limited') {
       return `${error.message}（如果已经在官方页面完成过人机验证，运行 dsh-doubao-connect-doctor --resume 立即解除本地冷却。）`
     }
-    return `${DOUBAO_ERROR_HINTS[classifyDoubaoFailure(error)]}（${error.message}）`
+    if (error.local) {
+      return error.message
+    }
+    return `${DOUBAO_ERROR_HINTS[kind]}（${error.message}）`
   }
   return `豆包请求失败：${(error as Error)?.message ?? String(error)}`
 }

@@ -31,7 +31,6 @@ import {
   FingerprintMissingError,
   SingleAccountSessionProvider,
   type AccountSessionProvider,
-  type DoubaoCredentials,
 } from '../../infra/account/index.ts'
 import { UpstreamTransport } from '../../infra/upstream/index.ts'
 import type { DoubaoModelInfo } from '../../domain/catalog/index.ts'
@@ -39,7 +38,6 @@ import type { HostBridge } from '../host-bridge.ts'
 import {
   TurnExecutor,
   type InboundChatRequest,
-  type UploadImageFn,
 } from '../turn/index.ts'
 import {
   bearerMatches,
@@ -68,15 +66,14 @@ export interface DoubaoShim {
 
 export interface DoubaoShimOptions {
   hostBridge?: HostBridge
-  resolveCredentials?: () => DoubaoCredentials
   toolEmulation?: () => boolean
   getLiveModels?: () => readonly DoubaoModelInfo[]
   stats?: DoubaoStatsTracker
   sessionProvider?: AccountSessionProvider
   sessions?: ConversationStore
   transport?: UpstreamTransport
-  uploadImage?: UploadImageFn
   turnExecutor?: TurnExecutor
+  streamIdleTimeoutMs?: number
 }
 
 /** Per-request cancellation and idle-timeout watchdog. */
@@ -138,6 +135,13 @@ function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   })
 }
 
+function isRetryForbidden(error: unknown, kind: DoubaoErrorKind): boolean {
+  if (kind === 'rate_limited') return true
+  if (error instanceof DoubaoUpstreamError && error.local) return true
+  const message = (error as Error)?.message ?? ''
+  return /TaskMode|STREAM_TIMEOUT_CONTROL/i.test(message)
+}
+
 function writeFailure(res: ServerResponse, error: unknown): void {
   if (res.writableEnded || res.destroyed) return
   const kind: DoubaoErrorKind = error instanceof DoubaoUpstreamError
@@ -148,7 +152,8 @@ function writeFailure(res: ServerResponse, error: unknown): void {
   const message = (error as Error)?.message ?? 'Doubao upstream failed'
   const status = KIND_STATUS[kind]
   const retryable = isRetryableFailure(error)
-  if (!res.headersSent) res.setHeader('x-should-retry', retryable ? 'true' : 'false')
+  const shouldRetry = !isRetryForbidden(error, kind) && retryable
+  if (!res.headersSent) res.setHeader('x-should-retry', shouldRetry ? 'true' : 'false')
   writeOpenAIError(res, status, errorCodeFor(kind, retryable), message)
 }
 
@@ -156,20 +161,13 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
   const sessions = options.sessions ?? new ConversationStore()
   const statsTracker = options.stats ?? new DoubaoStatsTracker()
   const sessionProvider = options.sessionProvider
-    ?? new SingleAccountSessionProvider(
-      new AccountSession(
-        options.resolveCredentials === undefined
-          ? {}
-          : { loadCredentials: options.resolveCredentials },
-      ),
-    )
+    ?? new SingleAccountSessionProvider(new AccountSession())
   const transport = options.transport ?? new UpstreamTransport()
   const executor = options.turnExecutor ?? new TurnExecutor({
     sessionProvider,
     sessions,
     stats: statsTracker,
     transport,
-    ...(options.resolveCredentials === undefined ? {} : { resolveCredentials: options.resolveCredentials }),
     ...(options.toolEmulation !== undefined
       ? { toolEmulation: options.toolEmulation }
       : options.hostBridge !== undefined
@@ -180,7 +178,6 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
       : options.hostBridge !== undefined
         ? { getLiveModels: () => options.hostBridge!.getLiveModels() }
         : {}),
-    ...(options.uploadImage === undefined ? {} : { uploadImage: options.uploadImage }),
   })
 
   const SHARED_SECRET = randomBytes(32).toString('base64url')
@@ -251,7 +248,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
 
       const hostSessionId = singleHeader(req, SESSION_HEADER)
       const purpose = singleHeader(req, PURPOSE_HEADER)
-      const lifecycle = createRequestLifecycle(res)
+      const lifecycle = createRequestLifecycle(res, options.streamIdleTimeoutMs === undefined ? {} : { idleMs: options.streamIdleTimeoutMs })
 
       if (parsed.stream === false) {
         const turn = await executor.execute({
@@ -259,6 +256,7 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
           ...(hostSessionId === undefined ? {} : { hostSessionId }),
           ...(purpose === undefined ? {} : { purpose }),
           signal: lifecycle.signal,
+          onEvent: () => { lifecycle.onActivity() },
         })
         writeJson(res, 200, {
           id: `doubao-${turn.completedAt}`,
@@ -396,7 +394,6 @@ export function createLoopbackShim(options: DoubaoShimOptions = {}): DoubaoShim 
           },
         })
         if (!res.writableEnded && !res.destroyed) {
-          res.write('data: [DONE]\n\n')
           res.end()
         }
       }

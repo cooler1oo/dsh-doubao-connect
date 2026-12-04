@@ -3,12 +3,7 @@
  *
  * @module dsh-doubao-connect/app/turn
  */
-export {
-  collectImages,
-  imageMarkdownLocal,
-  parseDataUrl,
-  type PendingImage,
-} from './image-local.ts'
+export { imageMarkdownLocal } from './image-local.ts'
 
 export {
   describeRequestedModel,
@@ -19,8 +14,6 @@ export {
   type TurnExecuteInput,
   type TurnExecuteResult,
   type TurnExecutorDeps,
-  type TurnStreamCallbacks,
-  type UploadImageFn,
   type UploadImagesFn,
 } from './turn-types.ts'
 

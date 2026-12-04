@@ -1,41 +1,13 @@
 /**
- * Image helpers for `TurnExecutor`: parsing inbound `data:image/...;base64,...`
- * blocks and downloading generated images locally for Markdown display.
+ * Image download helper for `TurnExecutor`: downloads generated images locally
+ * for reliable Harness Markdown display, with URL fallback.
  *
  * @module dsh-doubao-connect/app/turn/image-local
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import {
-  extractVisionFromMessages,
-  markdownSafeUrl,
-  parseInlineDataUrl,
-  type DoubaoImage,
-} from '../../domain/wire/index.ts'
-
-export interface PendingImage {
-  bytes: Buffer
-  mime: string
-  name?: string
-}
-
-/** Decode a `data:<mime>;base64,<data>` URL, or return `undefined`. */
-export function parseDataUrl(url: string): { mime: string; bytes: Buffer } | undefined {
-  const parsed = parseInlineDataUrl(url)
-  if (parsed === undefined) return undefined
-  return { mime: parsed.mime, bytes: Buffer.from(parsed.bytes) }
-}
-
-/** Extract all inline bitmap images from one inbound message's `content`. */
-export function collectImages(content: unknown): PendingImage[] {
-  const extracted = extractVisionFromMessages([{ role: 'user', content }])
-  return extracted.images.map((image) => ({
-    bytes: Buffer.from(image.bytes),
-    mime: image.mime,
-    ...(image.name === undefined ? {} : { name: image.name }),
-  }))
-}
+import { markdownSafeUrl, type DoubaoImage } from '../../domain/wire/index.ts'
 
 /** Download generated images locally for reliable Harness Markdown preview, with URL fallback. */
 export async function imageMarkdownLocal(images: readonly DoubaoImage[]): Promise<string> {

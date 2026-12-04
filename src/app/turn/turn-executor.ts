@@ -5,9 +5,6 @@
  *
  * @module dsh-doubao-connect/app/turn/turn-executor
  */
-import { appendFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import {
   DOUBAO_MODELS,
   findDoubaoModel,
@@ -16,8 +13,6 @@ import {
 } from '../../domain/catalog/index.ts'
 import {
   ConversationStore,
-  continuationDelta,
-  isContinuation,
   messagesPrefixHash,
   resolveSessionKey,
   type SessionAffinity,
@@ -32,7 +27,6 @@ import {
 import {
   DoubaoUpstreamError,
   classifyDoubaoFailure,
-  flattenContent,
   isInvalidParamFailure,
   overflowIfOversized,
   type DoubaoAttachment,
@@ -50,15 +44,13 @@ import { fetchQuota, type DoubaoQuota, type FetchQuotaOptions } from '../../infr
 import { uploadImages } from '../../infra/upload/index.ts'
 import { UpstreamTransport, type SendTurnOptions } from '../../infra/upstream/index.ts'
 import { imageMarkdownLocal } from './image-local.ts'
-import { preparePromptAndVision, toLocalCooldownError } from './turn-prepare.ts'
+import { planTurnInLease, preparePromptAndVision, toLocalCooldownError } from './turn-prepare.ts'
 import {
   describeRequestedModel,
   requestOptions,
-  type InboundChatMessage,
   type TurnExecuteInput,
   type TurnExecuteResult,
   type TurnExecutorDeps,
-  type UploadImageFn,
   type UploadImagesFn,
 } from './turn-types.ts'
 
@@ -67,11 +59,9 @@ export class TurnExecutor {
   private readonly sessions: ConversationStore
   private readonly stats: DoubaoStatsTracker
   private readonly transport: UpstreamTransport
-  private readonly resolveCredentialsFn: (() => DoubaoCredentials) | undefined
   private readonly toolEmulationFn: () => boolean
   private readonly getLiveModelsFn: () => readonly DoubaoModelInfo[]
   private readonly fetchQuotaFn: (options?: FetchQuotaOptions) => Promise<DoubaoQuota>
-  private readonly uploadImageFn: UploadImageFn | undefined
   private readonly uploadImagesFn: UploadImagesFn | undefined
   private readonly imageMarkdownLocalFn: (images: readonly DoubaoImage[]) => Promise<string>
 
@@ -80,11 +70,9 @@ export class TurnExecutor {
     this.sessions = deps.sessions
     this.stats = deps.stats
     this.transport = deps.transport
-    this.resolveCredentialsFn = deps.resolveCredentials
     this.toolEmulationFn = deps.toolEmulation ?? (() => true)
     this.getLiveModelsFn = deps.getLiveModels ?? (() => DOUBAO_MODELS)
     this.fetchQuotaFn = deps.fetchQuota ?? fetchQuota
-    this.uploadImageFn = deps.uploadImage
     this.uploadImagesFn = deps.uploadImages
     this.imageMarkdownLocalFn = deps.imageMarkdownLocal ?? imageMarkdownLocal
   }
@@ -105,22 +93,6 @@ export class TurnExecutor {
         ...(signal === undefined ? {} : { signal }),
       })
     }
-    if (this.uploadImageFn !== undefined) {
-      const attachments: DoubaoAttachment[] = []
-      for (const image of images) {
-        attachments.push(
-          await this.uploadImageFn(
-            {
-              bytes: Buffer.from(image.bytes),
-              mime: image.mime,
-              ...(image.name === undefined ? {} : { name: image.name }),
-            },
-            { credentials, session, capturedEpoch, ...(signal === undefined ? {} : { signal }) },
-          ),
-        )
-      }
-      return attachments
-    }
     return await uploadImages(images, {
       session,
       capturedEpoch,
@@ -135,8 +107,7 @@ export class TurnExecutor {
     const sessionKey = resolveSessionKey(allMessages, input.hostSessionId, input.purpose)
 
     const session: AccountSession = this.sessionProvider.acquireForTurn(sessionKey)
-    const capturedEpoch = session.getEpoch()
-    const affinity: SessionAffinity = { accountId: session.accountId, epoch: capturedEpoch }
+    const initialEpoch = session.getEpoch()
 
     // STEP 1 (MANDATORY per ADR-0001): Check RiskCircuit BEFORE fetchQuota() & image upload
     try {
@@ -146,9 +117,7 @@ export class TurnExecutor {
       throw error
     }
 
-    const credentials = this.resolveCredentialsFn !== undefined
-      ? this.resolveCredentialsFn()
-      : session.getCredentials()
+    const credentials = session.getCredentials()
     if (!credentials.ok) {
       throw new DoubaoUpstreamError(
         credentials.reason ?? 'Doubao is not signed in',
@@ -159,11 +128,7 @@ export class TurnExecutor {
     }
 
     // STEP 2: Lane C quota check (only after RiskCircuit passed)
-    const quota = await this.fetchQuotaFn(
-      this.resolveCredentialsFn !== undefined
-        ? { credentials, session, ...(input.signal ? { signal: input.signal } : {}) }
-        : { session, ...(input.signal ? { signal: input.signal } : {}) },
-    )
+    const quota = await this.fetchQuotaFn({ session, ...(input.signal ? { signal: input.signal } : {}) })
     if (quota.exhausted) {
       throw new DoubaoUpstreamError(
         '豆包额度已用尽。请等待额度窗口重置，或在豆包客户端中查看额度状态。',
@@ -178,40 +143,8 @@ export class TurnExecutor {
     const selectedOptions = requestOptions(parsed, live)
     const sent = findDoubaoModel(parsed.model)
     const isStream = parsed.stream !== false
-    const known = this.sessions.get(sessionKey, Date.now(), affinity)
-    const continuing = !imageModel && isContinuation(allMessages, known)
-    const delta = continuing ? continuationDelta(allMessages, known) : []
-    const useDelta = delta.length > 0
-    const isContinuationTurn = continuing && useDelta
-    const outgoing = useDelta ? delta : allMessages
-    const cachedPrefixMessages = isContinuationTurn && known !== undefined ? known.messageCount : 0
-
     const emulate = !imageModel && this.toolEmulationFn() && (parsed.tools?.length ?? 0) > 0
     const emulatedContractText = emulate ? buildToolContract(parsed.tools ?? []) : ''
-
-    const prepared = preparePromptAndVision(
-      allMessages,
-      outgoing,
-      imageModel,
-      emulate,
-      emulatedContractText,
-    )
-
-    if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PROMPT === '1') {
-      const raw = JSON.stringify(allMessages.map((m) => ({ r: m.role, t: flattenContent(m.content).slice(0, 200) })))
-      const line = `[prompt] model=${String(parsed.model)} chars=${prepared.prompt.length} `
-        + `tools=${parsed.tools?.length ?? 0} emulate=${emulate} msgs=${allMessages.length}\n`
-        + `RAW=${raw}\n${prepared.prompt.slice(0, 2000)}\n---\n`
-      process.stderr.write(line)
-      try { appendFileSync(join(homedir(), '.dsh', 'dsh-doubao-connect-prompt.log'), line) } catch { /* ignore */ }
-    }
-    if (process.env.DSH_DOUBAO_CONNECT_DEBUG_PLAN === '1') {
-      process.stderr.write(
-        `[plan] continuation=${isContinuationTurn} messages=${allMessages.length} `
-          + `sending=${prepared.outgoingCount} chars=${prepared.prompt.length} `
-          + `conversation=${isContinuationTurn && known !== undefined ? known.conversationId : '(new)'}\n`,
-      )
-    }
 
     const chatStartedAt = Date.now()
     let firstTokenAt: number | null = null
@@ -234,7 +167,6 @@ export class TurnExecutor {
           emit({ type: 'activity' })
           emit({ type: 'thinking', delta: d })
         }
-        input.callbacks?.onThinking?.(d)
       },
       onText: (d) => {
         if (d !== '') emit({ type: 'activity' })
@@ -244,21 +176,21 @@ export class TurnExecutor {
           markFirstToken()
           emit({ type: 'text', delta: d })
         }
-        input.callbacks?.onText?.(d)
       },
     }
 
-    let activeEpoch = capturedEpoch
-    let activeAffinity: SessionAffinity = affinity
+    let activeEpoch = initialEpoch
+    let activeAffinity: SessionAffinity = { accountId: session.accountId, epoch: initialEpoch }
+    let isContinuationTurn = false
+    let cachedPrefixMessages = 0
     let result: DoubaoChatResult
     try {
-      // STEP 3: Outer Lane A lease — image upload & UpstreamTransport share the same lease and epoch
+      // STEP 3: Outer Lane A lease — continuation planning, image upload & UpstreamTransport
+      // all share the same lease and active epoch (preventing silent context loss on relogin).
       result = await session.withTurnSlot(input.signal, async (lease) => {
         activeEpoch = lease.epoch
         activeAffinity = { accountId: session.accountId, epoch: lease.epoch }
-        const activeCredentials = this.resolveCredentialsFn !== undefined
-          ? this.resolveCredentialsFn()
-          : session.getCredentials()
+        const activeCredentials = session.getCredentials()
         if (!activeCredentials.ok) {
           throw new DoubaoUpstreamError(
             activeCredentials.reason ?? 'Doubao is not signed in',
@@ -267,8 +199,22 @@ export class TurnExecutor {
             { kind: 'session_dead' },
           )
         }
+        const plan = planTurnInLease({
+          sessions: this.sessions,
+          sessionKey,
+          affinity: activeAffinity,
+          allMessages,
+          imageModel,
+          emulate,
+          emulatedContractText,
+          modelName: parsed.model,
+          toolsCount: parsed.tools?.length ?? 0,
+        })
+        isContinuationTurn = plan.isContinuationTurn
+        cachedPrefixMessages = plan.cachedPrefixMessages
+
         const attachments = await this.uploadVisionImages(
-          prepared.images,
+          plan.prepared.images,
           session,
           lease.epoch,
           activeCredentials,
@@ -276,20 +222,19 @@ export class TurnExecutor {
         )
         const baseUpstreamOptions: SendTurnOptions = {
           ...selectedOptions,
-          ...(this.resolveCredentialsFn !== undefined ? { credentials: activeCredentials } : {}),
           ...(parsed.tools === undefined ? {} : { declaredTools: parsed.tools }),
           ...(attachments.length === 0 ? {} : { attachments }),
-          ...(isContinuationTurn && known !== undefined && activeEpoch === capturedEpoch
-            ? { conversationId: known.conversationId, continueConversation: true }
+          ...(plan.isContinuationTurn && plan.known !== undefined
+            ? { conversationId: plan.known.conversationId, continueConversation: true }
             : {}),
           callbacks,
         }
         try {
-          return await this.transport.sendTurn(lease, session, prepared.prompt, baseUpstreamOptions)
+          return await this.transport.sendTurn(lease, session, plan.prepared.prompt, baseUpstreamOptions)
         } catch (error) {
           if (!isInvalidParamFailure(error)) throw error
-          if (!isContinuationTurn || emittedAnyDelta) {
-            throw overflowIfOversized(error, prepared.prompt)
+          if (!plan.isContinuationTurn || emittedAnyDelta) {
+            throw overflowIfOversized(error, plan.prepared.prompt)
           }
           this.sessions.forget(sessionKey, activeAffinity)
           const rebuilt = preparePromptAndVision(

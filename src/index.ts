@@ -187,7 +187,7 @@ export function apply(
         /* registration may have already been disposed */
       }
     }
-    const { adapter, invalidate, setEnabledModelIds } = createDoubaoAdapter({
+    const { adapter, invalidate } = createDoubaoAdapter({
       shim,
       hostBridge,
       onBaseUrlReady: notifyAdapters,
@@ -297,7 +297,6 @@ export function apply(
     const onSettingsChanged = (next?: DoubaoSharedSettings): void => {
       if (next !== undefined) current = withStoredSettings(next)
       setProfileOverride(profileDirOf(current))
-      setEnabledModelIds(effectiveIds(current))
       notifyAdapters()
     }
     try {

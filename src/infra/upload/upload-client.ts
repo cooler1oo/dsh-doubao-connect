@@ -44,8 +44,6 @@ export const TOS_PUT_CONCURRENCY = 3
 /** Default micro-jitter range (ms) between serial `www.doubao.com` metadata calls. */
 export const DEFAULT_METADATA_JITTER_RANGE_MS: readonly [number, number] = [20, 60]
 
-export type PendingImage = InlineImage
-
 export interface UploadImageOptions {
   session?: AccountSession
   capturedEpoch?: number
@@ -76,10 +74,10 @@ function resolveSession(options: UploadImageOptions): AccountSession {
   })
 }
 
-function normalizeImage(pending: PendingImage): NormalizedImage {
+function normalizeImage(pending: InlineImage): NormalizedImage {
   const ext = SUPPORTED_INLINE_IMAGE_MIME_EXT[pending.mime]
   if (ext === undefined) {
-    throw stepFailure('检查类型', `不支持的图片类型 ${pending.mime}（只支持 png / jpeg / jpg / webp）`)
+    throw new DoubaoUpstreamError(`图片上传（检查类型）失败：不支持的图片类型 ${pending.mime}（只支持 png / jpeg / jpg / webp）`, undefined, false, { kind: 'invalid_request', httpStatus: 400, local: true })
   }
   const bytes = Buffer.isBuffer(pending.bytes) ? pending.bytes : Buffer.from(pending.bytes)
   const name = pending.name ?? `image.${ext}`
@@ -122,7 +120,7 @@ async function runConcurrentPool<T>(
 
 /** Upload a batch of `InlineImage` payloads for one turn. */
 export async function uploadImages(
-  pendingList: readonly PendingImage[],
+  pendingList: readonly InlineImage[],
   options: UploadImageOptions = {},
 ): Promise<DoubaoAttachment[]> {
   if (pendingList.length === 0) return []
@@ -219,14 +217,4 @@ export async function uploadImages(
     })
   }
   return attachments
-}
-
-/** Upload a single image (delegates to `uploadImages`). */
-export async function uploadImage(
-  pending: PendingImage,
-  options: UploadImageOptions = {},
-): Promise<DoubaoAttachment> {
-  const [attachment] = await uploadImages([pending], options)
-  if (attachment === undefined) throw stepFailure('上传图片', '未返回附件元数据')
-  return attachment
 }

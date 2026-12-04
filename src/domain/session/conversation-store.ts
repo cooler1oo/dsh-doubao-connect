@@ -53,6 +53,44 @@ export const PURPOSE_HEADER = 'x-dsh-doubao-purpose'
 /** The host's automatically generated session title; must never share the main thread. */
 export const TITLE_PURPOSE = 'session-title'
 
+/** Host-injected dynamic metadata tags stripped before prefix hashing. */
+const DYNAMIC_INJECTION_TAGS = [
+  'system-reminder',
+  'hindsight_page_refresh',
+  'time-context',
+  'runtime-context',
+] as const
+
+const DYNAMIC_INJECTION_RE = new RegExp(
+  `<(${DYNAMIC_INJECTION_TAGS.join('|')})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`,
+  'gi',
+)
+
+function stripDynamicInjections(text: string): string {
+  return text.replace(DYNAMIC_INJECTION_RE, '').trim()
+}
+
+function normalizeContentForHash(content: unknown): string {
+  if (typeof content === 'string') return stripDynamicInjections(content)
+  if (Array.isArray(content)) {
+    const normalized: unknown[] = []
+    for (const part of content) {
+      if (part !== null && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+        const record = part as Record<string, unknown>
+        const cleaned = stripDynamicInjections(record.text as string)
+        if (cleaned === '' && record.type === 'text' && Object.keys(record).length <= 2) {
+          continue
+        }
+        normalized.push({ ...record, text: cleaned })
+      } else {
+        normalized.push(part)
+      }
+    }
+    return JSON.stringify(normalized)
+  }
+  return JSON.stringify(content ?? '')
+}
+
 function hashKey(seed: string): string {
   return sha256Hex(seed).slice(0, 32)
 }
@@ -100,11 +138,10 @@ export function resolveSessionKey(
 }
 
 /**
- * Whether this request continues the remembered conversation.
- *
- * Requires a stored conversation id AND a strictly longer transcript.
+ * Compute a normalized SHA-256 hash of the leading `count` non-system messages,
+ * stripping dynamic host-injected reminder/time/runtime blocks so transient
+ * host metadata does not break multi-turn continuation.
  */
-/** Compute a normalized SHA-256 hash of the leading `count` messages. */
 export function messagesPrefixHash(
   messages: readonly InboundMessage[],
   count: number,
@@ -114,14 +151,18 @@ export function messagesPrefixHash(
   for (let i = 0; i < limit; i += 1) {
     const msg = messages[i]
     const role = msg?.role ?? 'user'
-    const content = typeof msg?.content === 'string'
-      ? msg.content
-      : JSON.stringify(msg?.content ?? '')
+    if (role === 'system') continue
+    const content = normalizeContentForHash(msg?.content)
     parts.push(`${role}\u0000${content}`)
   }
   return sha256Hex(parts.join('\u0001'))
 }
 
+/**
+ * Whether this request continues the remembered conversation.
+ *
+ * Requires a stored conversation id AND a strictly longer transcript.
+ */
 export function isContinuation(
   messages: readonly InboundMessage[] | undefined,
   state: SessionState | undefined,

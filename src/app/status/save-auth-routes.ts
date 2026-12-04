@@ -111,6 +111,7 @@ export function registerDoubaoAuthRoute(
 ): () => void {
   const runLogin = deps.browserLogin ?? (() => browserLogin())
   const persistCredentials = deps.saveCredentials ?? ((pairs: Map<string, string>) => { saveBrowserCredentials(pairs) })
+  let inFlightLogin: Promise<DoubaoAuthView> | undefined
   return ctx.webServer.register({
     kind: 'exact',
     path: DOUBAO_AUTH_PATH,
@@ -147,31 +148,36 @@ export function registerDoubaoAuthRoute(
         return
       }
 
-      let result: BrowserLoginResult
-      try {
-        result = await runLogin()
-      } catch (error: unknown) {
-        sendJson(res, 200, { ...authView(session), signedIn: false, detail: safeMessage(error) } satisfies DoubaoAuthView)
-        return
+      if (inFlightLogin === undefined) {
+        inFlightLogin = (async (): Promise<DoubaoAuthView> => {
+          let result: BrowserLoginResult
+          try {
+            result = await runLogin()
+          } catch (error: unknown) {
+            return { ...authView(session), detail: safeMessage(error) }
+          }
+          if (result.ok !== true || result.pairs === undefined) {
+            return {
+              ...authView(session),
+              detail: result.reason ?? '浏览器登录未完成',
+            }
+          }
+          try {
+            persistCredentials(result.pairs)
+            session.onRelogin(result.pairs, result.capturedFingerprint)
+            deps.onSignedIn?.()
+            return authView(session)
+          } catch (error: unknown) {
+            return {
+              ...authView(session),
+              detail: `登录成功但凭据保存失败：${safeMessage(error)}`,
+            }
+          }
+        })().finally(() => {
+          inFlightLogin = undefined
+        })
       }
-      if (result.ok !== true || result.pairs === undefined) {
-        sendJson(res, 200, {
-          ...authView(session), signedIn: false,
-          detail: result.reason ?? '浏览器登录未完成',
-        } satisfies DoubaoAuthView)
-        return
-      }
-      try {
-        persistCredentials(result.pairs)
-        session.onRelogin(result.pairs, result.capturedFingerprint)
-        deps.onSignedIn?.()
-        sendJson(res, 200, authView(session))
-      } catch (error: unknown) {
-        sendJson(res, 200, {
-          ...authView(session), signedIn: false,
-          detail: `登录成功但凭据保存失败：${safeMessage(error)}`,
-        } satisfies DoubaoAuthView)
-      }
+      sendJson(res, 200, await inFlightLogin)
     },
   })
 }
