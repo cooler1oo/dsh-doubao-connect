@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import {
   DOUBAO_MODELS,
   findDoubaoModel,
+  isImageModelId,
   type DoubaoModelInfo,
 } from '../../domain/catalog/index.ts'
 import {
@@ -32,7 +33,6 @@ import {
   DoubaoUpstreamError,
   classifyDoubaoFailure,
   flattenContent,
-  isImageModel,
   isInvalidParamFailure,
   overflowIfOversized,
   type DoubaoAttachment,
@@ -40,6 +40,7 @@ import {
   type DoubaoImage,
 } from '../../domain/wire/index.ts'
 import {
+  FingerprintMissingError,
   RiskCircuitBlockedError,
   type AccountSession,
   type AccountSessionProvider,
@@ -173,7 +174,7 @@ export class TurnExecutor {
     }
 
     const live = this.getLiveModelsFn()
-    const imageModel = isImageModel(parsed.model)
+    const imageModel = isImageModelId(parsed.model)
     const selectedOptions = requestOptions(parsed, live)
     const sent = findDoubaoModel(parsed.model)
     const isStream = parsed.stream !== false
@@ -325,7 +326,9 @@ export class TurnExecutor {
     } catch (error) {
       const normalized = error instanceof RiskCircuitBlockedError
         ? toLocalCooldownError(error)
-        : error
+        : error instanceof FingerprintMissingError
+          ? new DoubaoUpstreamError(error.message, undefined, false, { kind: 'fingerprint_missing', httpStatus: 412 })
+          : error
       this.stats.recordFailure({
         model: sent.id,
         durationMs: Math.max(0, Date.now() - chatStartedAt),

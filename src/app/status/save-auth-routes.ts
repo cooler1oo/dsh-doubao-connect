@@ -16,7 +16,6 @@ import {
   type AccountSessionProvider,
   type BrowserLoginResult,
 } from '../../infra/account/index.ts'
-import { invalidateDiscovery } from '../../infra/discovery/index.ts'
 import { SettingsStore } from '../../infra/settings/index.ts'
 import { guardStatusRequest, readJsonBody, safeMessage, sendJson, type WebServerLike } from './http-helpers.ts'
 
@@ -164,7 +163,6 @@ export function registerDoubaoAuthRoute(
       }
       try {
         persistCredentials(result.pairs)
-        invalidateDiscovery()
         session.onRelogin(result.pairs, result.capturedFingerprint)
         deps.onSignedIn?.()
         sendJson(res, 200, authView(session))

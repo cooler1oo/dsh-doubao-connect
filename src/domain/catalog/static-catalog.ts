@@ -1,3 +1,4 @@
+import type { DoubaoModelEntry, DoubaoRateTag } from '../../shared/index.ts'
 /**
  * Static Doubao model catalog constants, protocol enums, and domain types.
  *
@@ -114,15 +115,8 @@ export interface DiscoveredDoubaoModel {
   reasoning: boolean
 }
 
-/** One catalog entry as the settings card checklist consumes it. */
-export interface DoubaoCatalogEntry {
-  id: string
-  name: string
-  badge: string | null
-  rate: DoubaoModelRate | null
-  reasoningLevels: Array<{ id: string; name: string; level: number; verified: boolean }>
-  isNew: boolean
-}
+/** One catalog entry as the settings card checklist consumes it (canonical type in `src/shared/views.ts`). */
+export type DoubaoCatalogEntry = DoubaoModelEntry
 
 /** Entries that exist in the desktop app but are deliberately withheld. */
 export const DOUBAO_UNAVAILABLE_MODELS: readonly { id: string; name: string; reason: string }[] = [

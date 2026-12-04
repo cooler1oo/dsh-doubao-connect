@@ -75,7 +75,6 @@ export {
   fitPromptToByteBudget,
   flattenContent,
   imageMarkdown,
-  isImageModel,
   markdownSafeUrl,
   type FitPromptOptions,
 } from './prompt-builder.ts'

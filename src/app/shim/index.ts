@@ -3,7 +3,7 @@
  *
  * @module dsh-doubao-connect/app/shim
  */
-import { liveModels } from '../../infra/discovery/index.ts'
+import { DOUBAO_MODELS, type DoubaoModelInfo } from '../../domain/catalog/index.ts'
 import { requestOptions as turnRequestOptions } from '../turn/index.ts'
 import { createLoopbackShim, type DoubaoShim, type DoubaoShimOptions } from './loopback-shim.ts'
 
@@ -30,16 +30,16 @@ export {
   type DoubaoShimOptions,
 } from './loopback-shim.ts'
 
-export function requestOptions(parsed: {
-  model?: string | undefined
-  reasoning_effort?: string | null | undefined
-}) {
-  return turnRequestOptions(parsed, liveModels())
+export function requestOptions(
+  parsed: {
+    model?: string | undefined
+    reasoning_effort?: string | null | undefined
+  },
+  models: readonly DoubaoModelInfo[] = DOUBAO_MODELS,
+) {
+  return turnRequestOptions(parsed, models)
 }
 
 export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
-  return createLoopbackShim({
-    ...(options.hostBridge === undefined && options.getLiveModels === undefined ? { getLiveModels: liveModels } : {}),
-    ...options,
-  })
+  return createLoopbackShim(options)
 }

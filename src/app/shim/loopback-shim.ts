@@ -28,6 +28,7 @@ import {
 } from '../../domain/wire/index.ts'
 import {
   AccountSession,
+  FingerprintMissingError,
   SingleAccountSessionProvider,
   type AccountSessionProvider,
   type DoubaoCredentials,
@@ -141,7 +142,9 @@ function writeFailure(res: ServerResponse, error: unknown): void {
   if (res.writableEnded || res.destroyed) return
   const kind: DoubaoErrorKind = error instanceof DoubaoUpstreamError
     ? classifyDoubaoFailure(error)
-    : 'network'
+    : error instanceof FingerprintMissingError
+      ? 'fingerprint_missing'
+      : 'network'
   const message = (error as Error)?.message ?? 'Doubao upstream failed'
   const status = KIND_STATUS[kind]
   const retryable = isRetryableFailure(error)

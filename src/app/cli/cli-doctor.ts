@@ -27,7 +27,7 @@ import {
   writeBrowserFingerprint,
   type OpenOfficialChatResult,
 } from '../../infra/account/index.ts'
-import { discoverAllCachedModels, liveModels } from '../../infra/discovery/index.ts'
+import { createModelDiscovery } from '../../infra/discovery/index.ts'
 import { fetchQuota, findWindow, formatDuration, millisUntilReset } from '../../infra/quota/index.ts'
 import { probeAccount } from '../../infra/upstream/index.ts'
 import { createDoubaoAdapter } from '../adapter/index.ts'
@@ -230,17 +230,19 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   }
 
   // ---- 6. model discovery ---------------------------------------------
-  const cached = discoverAllCachedModels()
-  const offered = liveModels()
+  const discovery = createModelDiscovery({ session })
+  const offered = discovery.list()
+  const staticIds = new Set(DOUBAO_MODELS.map((m) => m.id))
+  const hasCachedModels = offered.length !== DOUBAO_MODELS.length
+    || offered.some((m) => !staticIds.has(m.id) || m.rate !== undefined)
   checks.push({
     name: 'models',
     status: offered.length > 0 ? 'ok' : 'fail',
-    detail: cached.length > 0
-      ? `客户端缓存 ${cached.length} 个模型，开放 ${offered.length} 个（仅排除「即将下线」等不可用条目）`
+    detail: hasCachedModels
+      ? `客户端缓存命中，开放 ${offered.length} 个模型（仅排除「即将下线」等不可用条目）`
       : `读不到客户端缓存，回落到内置清单（${offered.length} 个）`,
     data: {
-      source: cached.length > 0 ? 'client-cache' : 'static-fallback',
-      cached: cached.map((entry) => `${entry.key}=${entry.name}${entry.taskOnly ? '[工作任务]' : ''}`),
+      source: hasCachedModels ? 'client-cache' : 'static-fallback',
       offered: offered.map((model) => `${model.id}=${model.name}`),
     },
   })

@@ -16,6 +16,7 @@ export type DoubaoErrorKind =
   | 'task_runtime_unavailable'
   | 'context_overflow'
   | 'content_blocked'
+  | 'fingerprint_missing'
 
 /** The server's business code for "this session is not valid". */
 export const CODE_SESSION_DEAD = 710012001
@@ -123,6 +124,7 @@ export const KIND_STATUS: Readonly<Record<DoubaoErrorKind, number>> = {
   upstream: 502,
   task_runtime_unavailable: 409,
   content_blocked: 400,
+  fingerprint_missing: 412,
 }
 
 /** Map a Doubao failure class to the OpenAI `error.type` / `error.code` string. */
@@ -131,6 +133,7 @@ export function errorCodeFor(kind: DoubaoErrorKind, retryable: boolean): string 
   if (kind === 'rate_limited') return 'RISK_CHALLENGE'
   if (kind === 'quota_exhausted') return 'RATE_LIMIT'
   if (kind === 'content_blocked') return 'CONTENT_BLOCKED'
+  if (kind === 'fingerprint_missing') return 'fingerprint_missing'
   if (kind === 'network') return retryable ? 'TIMEOUT' : 'SERVER'
   return 'SERVER'
 }
@@ -157,6 +160,8 @@ export const DOUBAO_ERROR_HINTS: Readonly<Record<DoubaoErrorKind, string>> = {
     + '反复触发可能导致账号被限制。',
   context_overflow:
     '这次请求的内容超过了豆包单次请求上限（256 KiB 的 UTF-8 文本，约 26 万 ASCII 字符）。请压缩上下文或缩短单条消息后重试；DSH 通常会自动压缩并重发。',
+  fingerprint_missing:
+    '缺少有效的网页身份指纹（WebFingerprint），已拒绝向上游发送请求以避免触发 710022004 风控。请重新扫码登录或运行 dsh-doubao-connect-doctor --fingerprint 抓取网页指纹。',
 }
 
 /** Whether a short text is Doubao's content-moderation notice rather than an answer. */

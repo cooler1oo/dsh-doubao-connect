@@ -4,7 +4,6 @@
  *
  * @module dsh-doubao-connect/domain/wire/prompt-builder
  */
-import { DOUBAO_IMAGE_MODEL_ID } from '../catalog/index.ts'
 import { toolResultAsText } from '../tools/index.ts'
 import type { TokenizableToolCall } from '../tokens/index.ts'
 import { DoubaoUpstreamError, utf8ByteLength } from './errors.ts'
@@ -51,13 +50,6 @@ export function imageMarkdown(images: readonly DoubaoImage[]): string {
   return images
     .map((image, i) => `![豆包生图 ${i + 1}](${markdownSafeUrl(image.url)})`)
     .join('\n\n')
-}
-
-/** Whether this turn targets the image-gen alias. */
-export function isImageModel(model: string | undefined): boolean {
-  if (typeof model !== 'string' || model === '') return false
-  const tail = model.includes('/') ? model.slice(model.lastIndexOf('/') + 1) : model
-  return tail.trim().toLowerCase() === DOUBAO_IMAGE_MODEL_ID
 }
 
 /** Flatten pi-ai's content shapes (`string | block[]`) into plain text (never serializes `image_url`). */

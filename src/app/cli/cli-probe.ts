@@ -18,18 +18,20 @@ interface Options {
   prompt: string
   json: boolean
   deepThink: boolean
+  force: boolean
   timeoutMs: number
   modelKey?: string | undefined
   reasoningLevel?: string | undefined
 }
 
-function parseArgs(argv: string[]): Options {
-  const options: Options = { prompt: 'hi', json: false, deepThink: false, timeoutMs: 120_000 }
+export function parseProbeArgs(argv: string[]): Options {
+  const options: Options = { prompt: 'hi', json: false, deepThink: false, force: false, timeoutMs: 120_000 }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--prompt' || arg === '-p') options.prompt = argv[++i] ?? options.prompt
     else if (arg === '--json') options.json = true
     else if (arg === '--deep-think') options.deepThink = true
+    else if (arg === '--force') options.force = true
     else if (arg === '--model' || arg === '-m') options.modelKey = argv[++i] ?? options.modelKey
     else if (arg === '--thinking' || arg === '-t') {
       const value = argv[++i]
@@ -42,9 +44,10 @@ function parseArgs(argv: string[]): Options {
     else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
         'Usage: cli-probe [--prompt <text>] [--model <key>] [--thinking <low|mid|high>]\n' +
-        '                 [--json] [--timeout <ms>]\n\n' +
+        '                 [--json] [--force] [--timeout <ms>]\n\n' +
         `  --model      one of: ${DOUBAO_MODELS.map((m) => `${m.id} (${m.name})`).join(', ')}\n` +
-        '  --thinking   reasoning effort; default matches the desktop app\n',
+        '  --thinking   reasoning effort; default matches the desktop app\n' +
+        '  --force      bypass local RiskCircuit cooldown for manual diagnostics\n',
       )
       process.exit(0)
     }
@@ -56,14 +59,14 @@ function fmt(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-async function main(): Promise<number> {
-  const options = parseArgs(process.argv.slice(2))
+async function main(argv = process.argv.slice(2), deps: { session?: AccountSession; transport?: UpstreamTransport } = {}): Promise<number> {
+  const options = parseProbeArgs(argv)
   const out = options.json
     ? (v: unknown) => process.stdout.write(JSON.stringify(v, null, 2) + '\n')
     : (v: unknown) => process.stdout.write(fmt(v) + '\n')
 
-  const session = new AccountSession()
-  const transport = new UpstreamTransport()
+  const session = deps.session ?? new AccountSession()
+  const transport = deps.transport ?? new UpstreamTransport()
   const credentials = session.getCredentials()
   if (!credentials.ok) {
     out(options.json
@@ -75,14 +78,14 @@ async function main(): Promise<number> {
     ? { event: 'credentials', ok: true, cookieCount: credentials.pairs.size, source: 'browser' }
     : `credentials: ${credentials.pairs.size} cookies in the sealed browser session`)
 
-  const account = await probeAccount(credentials, session, { force: true })
+  const account = await probeAccount(credentials, session, { force: options.force })
   out(options.json ? { event: 'account', ...account } : `account: ${account.ok ? 'signed in' : account.detail}`)
   if (!account.ok) {
     out(options.json ? { ok: false, stage: 'account', error: account.detail } : `FAIL account: ${account.detail}`)
     return 3
   }
 
-  const quota = await fetchQuota({ session, force: true })
+  const quota = await fetchQuota({ session, force: options.force })
   const describeWindow = (window: ReturnType<typeof findWindow>): string => {
     if (window === undefined) return 'not offered by this plan'
     if (window.startsOnUse === true && window.resetUnknown === true) {

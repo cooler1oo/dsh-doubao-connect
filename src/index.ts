@@ -29,7 +29,7 @@ import {
   SingleAccountSessionProvider,
   setProfileOverride,
 } from './infra/account/index.ts'
-import { liveModels, refreshDiscovery } from './infra/discovery/index.ts'
+import { createModelDiscovery } from './infra/discovery/index.ts'
 import { readStoredSettings, withStoredSettings, writeStoredSetting } from './infra/settings/index.ts'
 import { createDoubaoAdapter, DOUBAO_STREAM_IDLE_TIMEOUT_MS } from './app/adapter/index.ts'
 import type { HostAttachmentsService, HostBridge } from './app/host-bridge.ts'
@@ -155,9 +155,10 @@ export function apply(
   let notifyAdapters = (): void => {}
   const stats = new DoubaoStatsTracker()
   const sessionProvider = new SingleAccountSessionProvider(new AccountSession())
+  const discovery = createModelDiscovery({ session: sessionProvider.getPrimary() })
 
   const hostBridge: HostBridge = {
-    getLiveModels: liveModels,
+    getLiveModels: () => discovery.list(),
     getEnabledModelIds: () => effectiveIds(current),
     isToolEmulationEnabled: () => toolEmulationOf(current),
     resolveAttachments: () => {
@@ -215,14 +216,14 @@ export function apply(
 
     invalidate()
 
-    void refreshDiscovery({ session: sessionProvider.getPrimary() }).then(() => {
+    void discovery.refresh().then(() => {
       notifyAdapters()
     }).catch(() => {})
 
     try {
       discoveryRelease = ctx.llm.registerModelDiscovery(settingsNs, async (request) => {
         if (request.provider !== undefined && request.provider !== DOUBAO_PROVIDER) return []
-        const catalog = await refreshDiscovery({ session: sessionProvider.getPrimary() })
+        const catalog = await discovery.refresh()
         return enabledModelsOf(effectiveIds(current), catalog).map(model => ({
           id: model.id,
           name: model.name,
@@ -308,9 +309,9 @@ export function apply(
       try {
         const disposeQuota = registerDoubaoQuotaRoute(webCtx, { sessionProvider })
         const disposeCatalog = registerDoubaoCatalogRoute(webCtx, {
-          modelsProvider: liveModels,
+          modelsProvider: () => discovery.list(),
           savedEnabledIdsProvider: () => effectiveIds(current),
-          refreshModels: async () => { await refreshDiscovery({ force: true, session: sessionProvider.getPrimary() }) },
+          refreshModels: async () => { await discovery.refresh({ force: true }) },
           onRefreshed: notifyAdapters,
         })
         const disposeSave = registerDoubaoSaveRoute(
@@ -335,7 +336,7 @@ export function apply(
         const disposeAuth = registerDoubaoAuthRoute(webCtx, {
           sessionProvider,
           onSignedIn: () => {
-            void refreshDiscovery({ force: true, session: sessionProvider.getPrimary() }).then(() => {
+            void discovery.refresh({ force: true }).then(() => {
               notifyAdapters()
             }).catch(() => {})
           },
