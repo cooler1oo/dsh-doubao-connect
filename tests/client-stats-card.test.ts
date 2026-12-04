@@ -35,6 +35,11 @@ vi.mock('react', async () => {
     useCallback: <T>(fn: T) => fn,
     useMemo: <T>(fn: () => T) => fn(),
     useRef: (initial: unknown) => ({ current: initial }),
+    useSyncExternalStore: (subscribe: (l: () => void) => () => void, getSnapshot: () => unknown) => {
+      const cleanup = subscribe(() => {})
+      if (typeof cleanup === 'function') effectQueue.push(() => cleanup)
+      return getSnapshot()
+    },
   }
 })
 
@@ -50,7 +55,8 @@ import {
   DOUBAO_STATS_PATH,
   formatCompactTokens,
   type DoubaoStatsView,
-} from '../src/client/contract.ts'
+} from '../src/shared/index.ts'
+import { resetCatalogStoreForTests } from '../src/client/DoubaoCatalogStore.ts'
 import { DoubaoQuotaCard } from '../src/client/DoubaoQuotaCard.tsx'
 import { en, translator, zh } from '../src/client/index.ts'
 
@@ -93,6 +99,7 @@ function renderCard(t: ReturnType<typeof translator>) {
 }
 
 beforeEach(() => {
+  resetCatalogStoreForTests()
   stateHooks.length = 0
   stateCursor = 0
   effectQueue = []
@@ -111,6 +118,7 @@ beforeEach(() => {
 const effectCleanups: Array<() => void> = []
 
 afterEach(() => {
+  resetCatalogStoreForTests()
   for (const cleanup of effectCleanups.splice(0)) {
     try { cleanup() } catch {}
   }

@@ -12,7 +12,7 @@ import {
   saveBrowserCredentials,
 } from '../src/infra/account/index.ts'
 import { fetchQuota } from '../src/infra/quota/index.ts'
-import { classifyQuotaView, type DoubaoQuotaView } from '../src/client/contract.ts'
+import { classifyQuotaView, type DoubaoQuotaView } from '../src/shared/index.ts'
 
 const sampleCreds = {
   ok: true,
