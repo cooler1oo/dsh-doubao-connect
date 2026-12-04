@@ -3,7 +3,12 @@
  *
  * @module dsh-doubao-connect/app/turn
  */
-export { imageMarkdownLocal } from './image-local.ts'
+export {
+  LOCAL_IMAGE_MAX_BYTES,
+  LOCAL_IMAGE_TIMEOUT_MS,
+  imageMarkdownLocal,
+  type ImageLocalDeps,
+} from './image-local.ts'
 
 export {
   describeRequestedModel,

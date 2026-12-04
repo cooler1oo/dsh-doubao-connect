@@ -21,6 +21,19 @@ import { fingerprintFromRequest, type WebFingerprint } from './fingerprint.ts'
 
 export const LOGIN_URL = 'https://www.doubao.com/chat/'
 export const DEFAULT_DEBUG_PORT = 9333
+export const TASKKILL_TIMEOUT_MS = 5_000
+
+/**
+ * Resolve an absolute System32 executable path from `SystemRoot` (or `windir`,
+ * defaulting to `C:\Windows`) to prevent PATH hijacking on Windows.
+ */
+export function resolveSystem32Binary(
+  binaryName: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const root = env.SystemRoot?.trim() || env.windir?.trim() || 'C:\\Windows'
+  return win32.join(root, 'System32', binaryName)
+}
 
 /** Minimal CDP cookie shape — only the fields this module reads. */
 export interface CdpCookie {
@@ -88,8 +101,19 @@ export function browserCandidates(env: NodeJS.ProcessEnv = process.env): string[
   return out
 }
 
-function registryBrowserLookup(): string | undefined {
-  if (process.platform !== 'win32') return undefined
+export interface FindBrowserDeps {
+  platform?: string
+  env?: NodeJS.ProcessEnv
+  existsFn?: (path: string) => boolean
+  spawnSyncFn?: typeof spawnSync
+}
+
+function registryBrowserLookup(deps: FindBrowserDeps = {}): string | undefined {
+  const platform = deps.platform ?? process.platform
+  if (platform !== 'win32') return undefined
+  const run = deps.spawnSyncFn ?? spawnSync
+  const exists = deps.existsFn ?? existsSync
+  const regExe = resolveSystem32Binary('reg.exe', deps.env)
   const keys = [
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
@@ -98,7 +122,7 @@ function registryBrowserLookup(): string | undefined {
   ]
   for (const key of keys) {
     try {
-      const res = spawnSync('reg', ['query', key, '/ve'], {
+      const res = run(regExe, ['query', key, '/ve'], {
         encoding: 'utf8',
         timeout: 1500,
         windowsHide: true,
@@ -108,7 +132,7 @@ function registryBrowserLookup(): string | undefined {
         const match = /REG_(?:SZ|EXPAND_SZ)\s+(.+)$/i.exec(line.trim())
         if (!match) continue
         const candidate = match[1]!.trim().replace(/^"|"$/g, '')
-        if (candidate !== '' && existsSync(candidate)) return candidate
+        if (candidate !== '' && exists(candidate)) return candidate
       }
     } catch {
       /* ignore missing registry entries */
@@ -118,11 +142,12 @@ function registryBrowserLookup(): string | undefined {
 }
 
 /** Find an installed Chromium binary, or undefined. */
-export function findBrowser(): string | undefined {
-  for (const candidate of browserCandidates()) {
-    if (existsSync(candidate)) return candidate
+export function findBrowser(deps: FindBrowserDeps = {}): string | undefined {
+  const exists = deps.existsFn ?? existsSync
+  for (const candidate of browserCandidates(deps.env)) {
+    if (exists(candidate)) return candidate
   }
-  return registryBrowserLookup()
+  return registryBrowserLookup(deps)
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -277,14 +302,25 @@ export async function clearCdpCookiesAndReload(wsUrl: string, port: number): Pro
 /** Kill a spawned browser including its renderer children. */
 export function terminateBrowser(
   child: Pick<ChildProcess, 'pid' | 'kill'>,
-  deps?: { platform?: string; spawnSyncFn?: typeof spawnSync; spawnSync?: typeof spawnSync },
+  deps?: {
+    platform?: string
+    env?: NodeJS.ProcessEnv
+    spawnSyncFn?: typeof spawnSync
+    spawnSync?: typeof spawnSync
+    timeoutMs?: number
+  },
 ): void {
   if (child.pid === undefined) return
   const platform = deps?.platform ?? process.platform
   const run = deps?.spawnSyncFn ?? deps?.spawnSync ?? spawnSync
   try {
     if (platform === 'win32') {
-      run('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      const taskkillExe = resolveSystem32Binary('taskkill.exe', deps?.env)
+      run(taskkillExe, ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: deps?.timeoutMs ?? TASKKILL_TIMEOUT_MS,
+      })
     } else {
       child.kill('SIGTERM')
     }

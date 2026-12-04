@@ -4,11 +4,14 @@
  * @module dsh-doubao-connect/infra/account
  */
 export {
+  DPAPI_TIMEOUT_MS,
   DpapiBlobRejectedError,
+  DpapiTimeoutError,
   dpapiCall,
   dpapiChildEnv,
   parseDpapiStdout,
   resolveSystemPowershellPath,
+  type DpapiCallDeps,
 } from './dpapi.ts'
 
 export {
@@ -29,6 +32,7 @@ export {
 } from './credentials.ts'
 
 export {
+  PROFILE_CACHE_TTL_MS,
   PROFILE_ENV,
   currentProfileOverride,
   describeProfileLocation,
@@ -36,6 +40,7 @@ export {
   findDoubaoUserDataDir,
   listDoubaoProfiles,
   looksLikeProfile,
+  resetProfileProbeCache,
   resolveUserProvided,
   setProfileOverride,
   type DoubaoProfileLocation,
@@ -71,6 +76,7 @@ export {
 export {
   DEFAULT_DEBUG_PORT,
   LOGIN_URL,
+  TASKKILL_TIMEOUT_MS,
   allocateDebugPort,
   browserCandidates,
   browserProfileDir,
@@ -84,12 +90,14 @@ export {
   probeDevtools,
   readCdpCookies,
   readFingerprintViaCdp,
+  resolveSystem32Binary,
   sleep,
   terminateBrowser,
   verifySessionViaCdp,
   waitForChatTarget,
   waitForDevtools,
   type CdpCookie,
+  type FindBrowserDeps,
   type SocketLike,
 } from './cdp-client.ts'
 

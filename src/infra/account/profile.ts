@@ -5,8 +5,12 @@
  *   0. manual override via `setProfileOverride`
  *   1. `DSH_DOUBAO_CONNECT_PROFILE` environment variable
  *   2. AppData default candidates
- *   3. running `Doubao.exe` process command line (via System32 PowerShell only)
- *   4. bounded depth-4 drive scan
+ *   3. running `Doubao.exe` process command line (via System32 PowerShell only;
+ *      skipped whenever strategies 0–2 already found a valid profile)
+ *   4. bounded depth-4 drive scan (skipped whenever strategies 0–3 found a profile)
+ *
+ * Results are cached in-memory for `PROFILE_CACHE_TTL_MS` to avoid repeated
+ * filesystem / PowerShell probing on every chat turn.
  *
  * @module dsh-doubao-connect/infra/account/profile
  */
@@ -32,13 +36,28 @@ export interface ProfileProbeDeps {
   scanBudgetMs?: number
   now?: () => number
   manual?: string
+  exists?: (path: string) => boolean
+  cacheTtlMs?: number
 }
 
 export const PROFILE_ENV = 'DSH_DOUBAO_CONNECT_PROFILE'
+export const PROFILE_CACHE_TTL_MS = 60_000
+
+interface ProfileCacheEntry {
+  key: string
+  expiresAt: number
+  profiles: DoubaoProfileLocation[]
+}
 
 let manualOverride: string | undefined
+let probeCache: ProfileCacheEntry | undefined
+
+export function resetProfileProbeCache(): void {
+  probeCache = undefined
+}
 
 export function setProfileOverride(raw: string | undefined): void {
+  resetProfileProbeCache()
   if (raw === undefined) {
     manualOverride = undefined
     return
@@ -51,19 +70,25 @@ export function currentProfileOverride(): string | undefined {
 }
 
 /** A directory is a profile only if the cookie jar is really there. */
-export function looksLikeProfile(dir: string): boolean {
-  return existsSync(join(dir, 'Default', 'Network', 'Cookies'))
+export function looksLikeProfile(
+  dir: string,
+  existsFn: (path: string) => boolean = existsSync,
+): boolean {
+  return existsFn(join(dir, 'Default', 'Network', 'Cookies'))
 }
 
 /**
  * Resolve one user-supplied path (either `User Data` itself or its parent).
  */
-export function resolveUserProvided(raw: string): string | undefined {
+export function resolveUserProvided(
+  raw: string,
+  existsFn: (path: string) => boolean = existsSync,
+): string | undefined {
   const trimmed = raw.trim().replace(/^"|"$/g, '')
   if (trimmed === '') return undefined
-  if (looksLikeProfile(trimmed)) return trimmed
+  if (looksLikeProfile(trimmed, existsFn)) return trimmed
   const nested = join(trimmed, 'User Data')
-  if (looksLikeProfile(nested)) return nested
+  if (looksLikeProfile(nested, existsFn)) return nested
   return undefined
 }
 
@@ -150,6 +175,7 @@ function scanForProfiles(
   roots: string[],
   budgetMs: number,
   now: () => number,
+  existsFn: (path: string) => boolean,
 ): DoubaoProfileLocation[] {
   const deadline = now() + budgetMs
   const found: DoubaoProfileLocation[] = []
@@ -173,7 +199,7 @@ function scanForProfiles(
       const key = child.toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
-      if (looksLikeProfile(child)) {
+      if (looksLikeProfile(child, existsFn)) {
         found.push({ dir: child, source: 'scan' })
         continue
       }
@@ -188,6 +214,16 @@ export function listDoubaoProfiles(deps: ProfileProbeDeps = {}): DoubaoProfileLo
   if (platform !== 'win32') return []
   const env = deps.env ?? process.env
   const now = deps.now ?? Date.now
+  const existsFn = deps.exists ?? existsSync
+  const manual = deps.manual ?? manualOverride
+  const override = env[PROFILE_ENV]
+  const ttlMs = deps.cacheTtlMs ?? PROFILE_CACHE_TTL_MS
+  const cacheKey = `${platform}\0${manual ?? ''}\0${typeof override === 'string' ? override : ''}`
+
+  if (ttlMs > 0 && probeCache !== undefined && probeCache.key === cacheKey && now() < probeCache.expiresAt) {
+    return probeCache.profiles.map((entry) => ({ ...entry }))
+  }
+
   const out: DoubaoProfileLocation[] = []
   const seen = new Set<string>()
   const push = (dir: string | undefined, source: ProfileSource): void => {
@@ -198,26 +234,34 @@ export function listDoubaoProfiles(deps: ProfileProbeDeps = {}): DoubaoProfileLo
     out.push({ dir, source })
   }
 
-  const manual = deps.manual ?? manualOverride
-  if (manual !== undefined) push(resolveUserProvided(manual), 'manual')
+  if (manual !== undefined) push(resolveUserProvided(manual, existsFn), 'manual')
 
-  const override = env[PROFILE_ENV]
-  if (typeof override === 'string') push(resolveUserProvided(override), 'env')
+  if (typeof override === 'string') push(resolveUserProvided(override, existsFn), 'env')
 
   for (const base of deps.appDataBases ?? defaultAppDataBases(env)) {
-    if (looksLikeProfile(base)) push(base, 'appdata')
+    if (looksLikeProfile(base, existsFn)) push(base, 'appdata')
   }
 
-  const lines = deps.processCommandLines ? deps.processCommandLines() : probeProcessCommandLines()
-  for (const line of lines) {
-    const dir = extractUserDataDir(line)
-    if (dir !== undefined && looksLikeProfile(dir)) push(dir, 'process')
+  if (out.length === 0) {
+    const lines = deps.processCommandLines ? deps.processCommandLines() : probeProcessCommandLines()
+    for (const line of lines) {
+      const dir = extractUserDataDir(line)
+      if (dir !== undefined && looksLikeProfile(dir, existsFn)) push(dir, 'process')
+    }
   }
 
   if (out.length === 0) {
     const roots = deps.scanRoots ?? defaultScanRoots()
-    for (const hit of scanForProfiles(roots, deps.scanBudgetMs ?? 1500, now)) {
+    for (const hit of scanForProfiles(roots, deps.scanBudgetMs ?? 1500, now, existsFn)) {
       push(hit.dir, hit.source)
+    }
+  }
+
+  if (ttlMs > 0) {
+    probeCache = {
+      key: cacheKey,
+      expiresAt: now() + ttlMs,
+      profiles: out.map((entry) => ({ ...entry })),
     }
   }
 
