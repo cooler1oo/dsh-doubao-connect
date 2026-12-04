@@ -21,9 +21,12 @@ import {
 } from './credentials.ts'
 import {
   executeDoubaoApiRequest,
+  executeDoubaoApiStream,
   executeDoubaoRawRequest,
   type DoubaoApiRequestOptions,
+  type DoubaoApiStreamOptions,
   type DoubaoHttpResult,
+  type DoubaoHttpStreamResult,
   type DoubaoRawRequestOptions,
   type FetchLike,
 } from './doubao-http.ts'
@@ -64,7 +67,9 @@ export {
   abortableSleep,
   type AccountSessionOptions,
   type DoubaoApiRequestOptions,
+  type DoubaoApiStreamOptions,
   type DoubaoHttpResult,
+  type DoubaoHttpStreamResult,
   type DoubaoRawRequestOptions,
   type TurnLease,
 }
@@ -137,7 +142,7 @@ export class AccountSession {
     const read = readBrowserCredentials(this.credentialsPath)
     const value: DoubaoCredentials = read.ok
       ? read.credentials
-      : { ok: false, reason: read.reason, header: '', pairs: new Map() }
+      : { ok: false, failureKind: read.kind, reason: read.reason, header: '', pairs: new Map() }
     if (read.ok) {
       this._credentialsCache = { at: nowMs, value, ttlMs: CREDENTIAL_TTL_MS }
     } else if (read.kind === 'dpapi') {
@@ -240,6 +245,10 @@ export class AccountSession {
 
   requestApi<T = Record<string, unknown>>(options: DoubaoApiRequestOptions): Promise<DoubaoHttpResult<T>> {
     return executeDoubaoApiRequest<T>(this, this.resolveFetch(), options)
+  }
+
+  openApiStream(options: DoubaoApiStreamOptions): Promise<DoubaoHttpStreamResult> {
+    return executeDoubaoApiStream(this, this.resolveFetch(), options)
   }
 
   requestRaw<T = Record<string, unknown>>(options: DoubaoRawRequestOptions): Promise<DoubaoHttpResult<T>> {

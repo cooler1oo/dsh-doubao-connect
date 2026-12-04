@@ -18,6 +18,8 @@ export interface DoubaoCredentials {
   pairs: Map<string, string>
   /** True when a usable session was loaded. */
   ok: boolean
+  /** Structured local failure classification when `ok` is false. */
+  failureKind?: 'missing' | 'dpapi' | 'incomplete'
   /** Human-readable reason when `ok` is false. Never contains a secret. */
   reason?: string
 }

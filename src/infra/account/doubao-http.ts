@@ -16,6 +16,7 @@ import { CODE_RATE_LIMITED, CODE_SESSION_DEAD } from '../../domain/wire/index.ts
 import type { DoubaoCredentials } from './credentials.ts'
 
 export const DEFAULT_DOUBAO_HTTP_TIMEOUT_MS = 15_000
+export const DEFAULT_STREAM_HEADER_TIMEOUT_MS = 30_000
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 export type HttpBody = NonNullable<RequestInit['body']>
@@ -36,6 +37,15 @@ export interface DoubaoApiRequestOptions {
   /** When true, invalidates the session epoch (and clears disk credentials) on 710012001 or HTTP 401/403. */
   invalidateOnAuthFailure?: boolean
 }
+
+export interface DoubaoApiStreamOptions extends Omit<DoubaoApiRequestOptions, 'timeoutMs'> {
+  /** Timeout (ms) waiting for response headers before aborting; cleared once headers arrive. */
+  headerTimeoutMs?: number
+}
+
+export type DoubaoHttpStreamResult =
+  | { ok: true; httpStatus: number; headers: Headers; response: Response }
+  | (DoubaoHttpResult<Record<string, unknown>> & { ok: false })
 
 export interface DoubaoRawRequestOptions {
   url: string
@@ -247,4 +257,75 @@ export async function executeDoubaoRawRequest<T = Record<string, unknown>>(
     invalidateOnAuthFailure: options.invalidateOnAuthFailure === true,
     label: options.url,
   })
+}
+
+/**
+ * Open an authenticated streaming `www.doubao.com` API request (e.g. `/chat/completion`)
+ * through `AccountSession`, enforcing a header-only timeout and unified non-2xx JSON
+ * business code classification (`710022004` / `710012001`).
+ */
+export async function executeDoubaoApiStream(
+  host: DoubaoHttpSessionHost,
+  fetchFn: FetchLike,
+  options: DoubaoApiStreamOptions,
+): Promise<DoubaoHttpStreamResult> {
+  const capturedEpoch = options.capturedEpoch ?? host.getEpoch()
+  if (options.respectRiskCircuit !== false) {
+    host.assertNotInRiskCircuit()
+  }
+
+  const isJsonObj = isPlainBodyObject(options.body)
+  const extraHeaders: Record<string, string> = {
+    ...(isJsonObj ? { 'content-type': 'application/json' } : {}),
+    ...(options.extraHeaders ?? {}),
+  }
+  const url = host.buildApiQueryUrl(options.endpoint, options.msToken, options.credentials)
+  const headers = host.buildApiHeaders(extraHeaders, options.credentials)
+  if (options.stripHeaders !== undefined) {
+    const stripSet = new Set(options.stripHeaders.map((k) => k.toLowerCase()))
+    for (const key of Object.keys(headers)) {
+      if (stripSet.has(key.toLowerCase())) delete headers[key]
+    }
+  }
+
+  const serializedBody: HttpBody | undefined = isPlainBodyObject(options.body)
+    ? JSON.stringify(options.body)
+    : options.body
+
+  const headerTimeoutMs = options.headerTimeoutMs ?? DEFAULT_STREAM_HEADER_TIMEOUT_MS
+  const headerAbort = new AbortController()
+  let headerTimer: ReturnType<typeof setTimeout> | undefined
+  if (headerTimeoutMs > 0) {
+    headerTimer = setTimeout(() => {
+      headerAbort.abort(new Error(`Doubao stream response headers timed out after ${headerTimeoutMs}ms`))
+    }, headerTimeoutMs)
+    headerTimer.unref?.()
+  }
+  const fetchSignal = options.signal === undefined
+    ? headerAbort.signal
+    : AbortSignal.any([options.signal, headerAbort.signal])
+
+  let response: Response
+  try {
+    response = await fetchFn(url, {
+      method: options.method ?? 'POST',
+      headers,
+      ...(serializedBody === undefined ? {} : { body: serializedBody }),
+      signal: fetchSignal,
+    })
+  } finally {
+    if (headerTimer !== undefined) clearTimeout(headerTimer)
+  }
+
+  if (response.ok) {
+    host.absorbSetCookies(capturedEpoch, response.headers)
+    return { ok: true, httpStatus: response.status, headers: response.headers, response }
+  }
+
+  const failed = await finalizeResponse<Record<string, unknown>>(host, response, capturedEpoch, {
+    absorbCookies: true,
+    invalidateOnAuthFailure: options.invalidateOnAuthFailure === true,
+    label: options.endpoint,
+  })
+  return { ...failed, ok: false }
 }

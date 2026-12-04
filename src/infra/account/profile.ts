@@ -218,6 +218,10 @@ export function listDoubaoProfiles(deps: ProfileProbeDeps = {}): DoubaoProfileLo
   const manual = deps.manual ?? manualOverride
   const override = env[PROFILE_ENV]
   const ttlMs = deps.cacheTtlMs ?? PROFILE_CACHE_TTL_MS
+  const scanRootsDesc = Object.getOwnPropertyDescriptor(deps, 'scanRoots')
+  const staticScanRoots = scanRootsDesc !== undefined && 'value' in scanRootsDesc
+    ? (scanRootsDesc.value as string[] | undefined) ?? null
+    : null
   const cacheKey = JSON.stringify([
     platform,
     manual ?? '',
@@ -225,6 +229,7 @@ export function listDoubaoProfiles(deps: ProfileProbeDeps = {}): DoubaoProfileLo
     typeof env.LOCALAPPDATA === 'string' ? env.LOCALAPPDATA : '',
     typeof env.APPDATA === 'string' ? env.APPDATA : '',
     deps.appDataBases ?? null,
+    staticScanRoots,
   ])
 
   if (ttlMs > 0 && probeCache !== undefined && probeCache.key === cacheKey && now() < probeCache.expiresAt) {
@@ -264,7 +269,7 @@ export function listDoubaoProfiles(deps: ProfileProbeDeps = {}): DoubaoProfileLo
     }
   }
 
-  if (ttlMs > 0 && out.length > 0) {
+  if (ttlMs > 0) {
     probeCache = {
       key: cacheKey,
       expiresAt: now() + ttlMs,

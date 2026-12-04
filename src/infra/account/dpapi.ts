@@ -57,7 +57,7 @@ export function resolveSystemPowershellPath(
   env: NodeJS.ProcessEnv = process.env,
   existsFn: (path: string) => boolean = existsSync,
 ): string {
-  const root = env.SystemRoot ?? env.windir ?? 'C:\\Windows'
+  const root = env.SystemRoot?.trim() || env.windir?.trim() || 'C:\\Windows'
   const direct = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   if (!existsFn(direct)) {
     throw new Error(`System32 Windows PowerShell not found at ${direct}`)
