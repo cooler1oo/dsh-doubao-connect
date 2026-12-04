@@ -18,6 +18,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: 构建产物（供 client-bundle 与 acceptance-readiness 测试校验）
+        run: npm run build
       - name: 规则检查（和 ① 一样，防止有人跳过本地钩子）
         run: npm run lint --if-present
       - name: 只跑和这次改动相关的测试
