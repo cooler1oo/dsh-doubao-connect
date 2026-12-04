@@ -465,4 +465,78 @@ describe('probe caching & invalidation (#42)', () => {
     })
     expect(processSpy).toHaveBeenCalledTimes(2)
   })
+
+  it('isolates cache entries across different appDataBases and LOCALAPPDATA values', () => {
+    const profileA = makeProfile(join(root, 'a', 'Doubao'))
+    const profileB = makeProfile(join(root, 'b', 'Doubao'))
+    const clock = 20_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [profileA],
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([{ dir: profileA, source: 'appdata' }])
+
+    const second = listDoubaoProfiles({
+      env: {},
+      appDataBases: [profileB],
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(second).toEqual([{ dir: profileB, source: 'appdata' }])
+
+    const envA = listDoubaoProfiles({
+      env: { LOCALAPPDATA: join(root, 'a') },
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 20,
+    })
+    expect(envA[0]).toEqual({ dir: profileA, source: 'appdata' })
+
+    const envB = listDoubaoProfiles({
+      env: { LOCALAPPDATA: join(root, 'b') },
+      processCommandLines: () => [],
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 30,
+    })
+    expect(envB[0]).toEqual({ dir: profileB, source: 'appdata' })
+  })
+
+  it('does not cache empty probe results so a newly started Doubao client is found immediately', () => {
+    const live = makeProfile(join(root, 'late-start'))
+    let started = false
+    const processSpy = vi.fn(() => (started ? [`Doubao.exe "--user-data-dir=${live}"`] : []))
+    const clock = 30_000
+
+    const first = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock,
+    })
+    expect(first).toEqual([])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    started = true
+    const second = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + 10,
+    })
+    expect(second).toEqual([{ dir: live, source: 'process' }])
+    expect(processSpy).toHaveBeenCalledTimes(2)
+  })
 })

@@ -306,13 +306,12 @@ export function terminateBrowser(
     platform?: string
     env?: NodeJS.ProcessEnv
     spawnSyncFn?: typeof spawnSync
-    spawnSync?: typeof spawnSync
     timeoutMs?: number
   },
 ): void {
   if (child.pid === undefined) return
   const platform = deps?.platform ?? process.platform
-  const run = deps?.spawnSyncFn ?? deps?.spawnSync ?? spawnSync
+  const run = deps?.spawnSyncFn ?? spawnSync
   try {
     if (platform === 'win32') {
       const taskkillExe = resolveSystem32Binary('taskkill.exe', deps?.env)

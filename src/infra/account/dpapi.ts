@@ -153,6 +153,25 @@ export function parseDpapiStdout(
   )
 }
 
+function runPowershellDpapi(
+  args: string[],
+  blob: Buffer,
+  deps: DpapiCallDeps,
+): Buffer {
+  const timeoutMs = deps.timeoutMs ?? DPAPI_TIMEOUT_MS
+  const run = deps.spawnSyncFn ?? spawnSync
+  const powershell = deps.resolvePowershell ? deps.resolvePowershell() : resolveSystemPowershellPath()
+  const result = run(powershell, args, {
+    encoding: 'utf8',
+    maxBuffer: 1 << 24,
+    timeout: timeoutMs,
+    windowsHide: true,
+    input: blob.toString('base64'),
+    env: dpapiChildEnv(),
+  })
+  return parseDpapiStdout(result, timeoutMs)
+}
+
 /**
  * Primary DPAPI path using signed built-in .NET `System.Security` assembly via
  * `-EncodedCommand` (avoids temp `.ps1` compilation when GPO/AV blocks it).
@@ -163,9 +182,6 @@ function dpapiCallProtectedData(
   deps: DpapiCallDeps,
 ): Buffer {
   const op = mode === 'protect' ? 'Protect' : 'Unprotect'
-  const timeoutMs = deps.timeoutMs ?? DPAPI_TIMEOUT_MS
-  const run = deps.spawnSyncFn ?? spawnSync
-  const powershell = deps.resolvePowershell ? deps.resolvePowershell() : resolveSystemPowershellPath()
   const ps = [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
@@ -182,19 +198,11 @@ function dpapiCallProtectedData(
     `[Console]::Out.Write('${DPAPI_OK_PREFIX}' + [System.Convert]::ToBase64String($out))`,
   ].join('\r\n')
   const encoded = Buffer.from(ps, 'utf16le').toString('base64')
-  const result = run(
-    powershell,
+  return runPowershellDpapi(
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    {
-      encoding: 'utf8',
-      maxBuffer: 1 << 24,
-      timeout: timeoutMs,
-      windowsHide: true,
-      input: blob.toString('base64'),
-      env: dpapiChildEnv(),
-    },
+    blob,
+    deps,
   )
-  return parseDpapiStdout(result, timeoutMs)
 }
 
 /**
@@ -205,9 +213,6 @@ function dpapiCallNative(
   blob: Buffer,
   deps: DpapiCallDeps,
 ): Buffer {
-  const timeoutMs = deps.timeoutMs ?? DPAPI_TIMEOUT_MS
-  const run = deps.spawnSyncFn ?? spawnSync
-  const powershell = deps.resolvePowershell ? deps.resolvePowershell() : resolveSystemPowershellPath()
   const script = [
     'param([string]$Mode = "unprotect")',
     "$ErrorActionPreference = 'Stop'",
@@ -239,19 +244,11 @@ function dpapiCallNative(
   const scriptPath = join(scratch, 'unprotect.ps1')
   try {
     writeFileSync(scriptPath, script, 'utf8')
-    const result = run(
-      powershell,
+    return runPowershellDpapi(
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, mode],
-      {
-        encoding: 'utf8',
-        maxBuffer: 1 << 24,
-        timeout: timeoutMs,
-        windowsHide: true,
-        input: blob.toString('base64'),
-        env: dpapiChildEnv(),
-      },
+      blob,
+      deps,
     )
-    return parseDpapiStdout(result, timeoutMs)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

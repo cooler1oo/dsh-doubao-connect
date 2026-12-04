@@ -101,6 +101,36 @@ describe('local image download safety boundaries (#42)', () => {
     rmSync(outDir, { recursive: true, force: true })
   })
 
+  it('blocks https-to-http redirect downgrade, cancels body, and falls back without writing', async () => {
+    const cancelSpy = vi.fn(async () => {})
+    const fakeStream = {
+      cancel: cancelSpy,
+      getReader: () => {
+        throw new Error('should not read downgraded response body')
+      },
+    }
+    const downgradedRes = new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+    })
+    Object.defineProperty(downgradedRes, 'url', {
+      value: 'http://insecure.example.com/downgraded.png',
+    })
+    Object.defineProperty(downgradedRes, 'body', {
+      value: fakeStream,
+    })
+
+    const fetchSpy = vi.fn(async () => downgradedRes)
+    const md = await imageMarkdownLocal(
+      [{ url: 'https://cdn.example.com/redirect.png' }],
+      { dir: outDir, fetchFn: fetchSpy as never },
+    )
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    expect(md).toBe('![豆包生图 1](https://cdn.example.com/redirect.png)')
+    expect(readdirSync(outDir)).toEqual([])
+  })
+
   it('rejects non-https URLs without issuing any fetch call', async () => {
     const fetchSpy = vi.fn()
     const md = await imageMarkdownLocal(
