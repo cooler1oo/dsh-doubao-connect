@@ -16,6 +16,7 @@ import {
 import {
   AccountSession,
   RiskCircuitBlockedError,
+  SingleAccountSessionProvider,
   buildApiHeaders,
   buildApiQueryUrl,
   readAccountFingerprint,
@@ -28,6 +29,7 @@ import {
   applyTaskBookkeeping,
   resolveTaskEnvContext,
 } from '../../src/infra/upstream/index.ts'
+import { createDoubaoShim, type DoubaoShim, type DoubaoShimOptions } from '../../src/app/shim/index.ts'
 export { applyTaskBookkeeping }
 
 export const TEST_FINGERPRINT: WebFingerprint = {
@@ -170,4 +172,29 @@ export function buildQueryUrl(
     ? { userAgent: fingerprint.userAgent, referer: fingerprint.referer, secChUa: fingerprint.secChUa, query: fingerprint.query ?? {} }
     : readAccountFingerprint()
   return buildApiQueryUrl(endpoint, fp, msToken)
+}
+
+export function makeTestSessionProvider(
+  credentials: DoubaoCredentials | (() => DoubaoCredentials),
+  options: Omit<AccountSessionOptions, 'loadCredentials'> = {},
+): SingleAccountSessionProvider {
+  const loadCredentials = typeof credentials === 'function' ? credentials : () => credentials
+  return new SingleAccountSessionProvider(new AccountSession({
+    minIntervalMs: 0,
+    jitterMaxMs: 0,
+    ...options,
+    loadCredentials,
+  }))
+}
+
+export function createTestShim(
+  options: DoubaoShimOptions & { credentials?: DoubaoCredentials | (() => DoubaoCredentials) } = {},
+): DoubaoShim {
+  const { credentials, ...rest } = options
+  return createDoubaoShim({
+    ...rest,
+    ...(rest.sessionProvider !== undefined || credentials === undefined
+      ? {}
+      : { sessionProvider: makeTestSessionProvider(credentials) }),
+  })
 }

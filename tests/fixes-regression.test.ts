@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_MODELS, DOUBAO_PROVIDER, inputSkillOf, SKILL_CARRIER_MODEL_ID } from '../src/domain/catalog/index.ts'
 import { buildImagePrompt } from '../src/domain/wire/index.ts'
 import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
@@ -75,7 +76,7 @@ describe('DSH workspace tool routing', () => {
       if (url.includes('/chat/completion')) chatCalls += 1
       return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials, toolEmulation: () => true })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials), toolEmulation: () => true })
     shims.push(shim)
     const base = await shim.baseUrl()
     const response = await realFetch(base + '/v1/chat/completions', {
@@ -178,7 +179,7 @@ describe('image generation regressions', () => {
     )
 
     const shim = createDoubaoShim({
-      resolveCredentials: () => credentials,
+      sessionProvider: makeTestSessionProvider(() => credentials),
       toolEmulation: () => true,
     })
     shims.push(shim)

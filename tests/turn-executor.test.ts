@@ -79,14 +79,14 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
     session.openRiskCircuit(session.getEpoch(), '710022004')
 
     const fetchQuotaMock = vi.fn(async () => ({ exhausted: false, windows: [], fetchedAt: Date.now() }))
-    const uploadImageMock = vi.fn(async () => ({
+    const uploadImagesMock = vi.fn(async () => ([{
       identifier: 'id-1',
       name: 'a.png',
       uri: 'tos/a.png',
       width: 1,
       height: 1,
       format: 'png',
-    }))
+    }]))
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -96,7 +96,7 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
       stats: new DoubaoStatsTracker(),
       transport: new UpstreamTransport(),
       fetchQuota: fetchQuotaMock,
-      uploadImage: uploadImageMock,
+      uploadImages: uploadImagesMock,
     })
 
     await expect(executor.execute({
@@ -113,7 +113,7 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
     })).rejects.toMatchObject({ code: 710022004, local: true })
 
     expect(fetchQuotaMock).not.toHaveBeenCalled()
-    expect(uploadImageMock).not.toHaveBeenCalled()
+    expect(uploadImagesMock).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -131,14 +131,14 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
       return okStreamResponse('recovered answer', 'conv-fresh')
     }))
 
-    const uploadImageMock = vi.fn(async () => ({
+    const uploadImagesMock = vi.fn(async (images: readonly unknown[]) => images.map(() => ({
       identifier: `id-${Math.random()}`,
       name: 'img.png',
       uri: 'tos/img.png',
       width: 1,
       height: 1,
       format: 'png',
-    }))
+    })))
 
     const executor = new TurnExecutor({
       sessionProvider: new SingleAccountSessionProvider(session),
@@ -146,7 +146,7 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
       stats: new DoubaoStatsTracker(),
       transport: new UpstreamTransport(),
       fetchQuota: async () => ({ exhausted: false, windows: [], fetchedAt: Date.now() }),
-      uploadImage: uploadImageMock,
+      uploadImages: uploadImagesMock,
     })
 
     // Turn 1: establishes conv-old with an image in turn 1
@@ -164,7 +164,7 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
       },
     })
     expect(turn1.content).toBe('first answer')
-    expect(uploadImageMock).toHaveBeenCalledTimes(1)
+    expect(uploadImagesMock).toHaveBeenCalledTimes(1)
 
     // Turn 2 (stream: false): continuation hits 710020202 -> must rebuild FULL history + turn-1 image
     const turn2 = await executor.execute({
@@ -198,7 +198,7 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
     expect(rebuiltText).toContain('TURN_ONE_CONTEXT')
     expect(rebuiltText).toContain('TURN_TWO_FOLLOWUP')
     expect(capturedBodies[2]?.messages?.[0]?.content_block).toHaveLength(2) // text + 10052 attachment
-    expect(uploadImageMock).toHaveBeenCalledTimes(2)
+    expect(uploadImagesMock).toHaveBeenCalledTimes(2)
   })
 
   it('invalidates session epoch on non-streaming (stream: false) session_dead', async () => {
@@ -266,8 +266,8 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
           { role: 'user', content: 'turn 2' },
         ],
       },
-      callbacks: {
-        onText: (delta) => received.push(delta),
+      onEvent: (event) => {
+        if (event.type === 'text') received.push(event.delta)
       },
     })).rejects.toBeInstanceOf(DoubaoUpstreamError)
 
@@ -327,12 +327,13 @@ describe('TurnExecutor unified stream & non-stream orchestration', () => {
           },
         }],
       },
-      callbacks: {
-        onText: (d) => { streamedChunks.push(d) },
+      onEvent: (event) => {
+        if (event.type === 'text') streamedChunks.push(event.delta)
       },
     })
 
-    expect(streamedChunks).toEqual([])
+    expect(streamedChunks).toEqual(['先查一下仓库。'])
+    expect(streamedChunks.join('')).not.toContain('doubao-tool')
     expect(turn.emulate).toBe(true)
     expect(turn.visibleAnswerText).toBe('先查一下仓库。')
     expect(turn.visibleAnswerText).not.toContain('doubao-tool')

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { DOUBAO_PROVIDER } from '../src/domain/catalog/index.ts'
 import { createDoubaoAdapter } from '../src/app/adapter/index.ts'
@@ -97,7 +98,7 @@ describe('Doubao session stats and token usage end-to-end integration', () => {
   it('streams reasoning, text, and native DSH TokenUsage through createDoubaoAdapter (PiAiAdapter) -> DoubaoShim', async () => {
     const stats = new DoubaoStatsTracker()
     const shim = createDoubaoShim({
-      resolveCredentials: () => credentials,
+      sessionProvider: makeTestSessionProvider(() => credentials),
       stats,
     })
     shims.push(shim)
@@ -231,7 +232,7 @@ describe('Doubao session stats and token usage end-to-end integration', () => {
 
   it('tracks multi-turn cached_tokens growth over HTTP, respects stream_options.include_usage=false, and resets stats', async () => {
     const shim = createDoubaoShim({
-      resolveCredentials: () => credentials,
+      sessionProvider: makeTestSessionProvider(() => credentials),
     })
     shims.push(shim)
     const base = await shim.baseUrl()
@@ -321,7 +322,7 @@ describe('Doubao session stats and token usage end-to-end integration', () => {
   })
 
   it('replays DSH tool execution results and diff statistics to the upstream prompt', async () => {
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials, toolEmulation: () => true })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials), toolEmulation: () => true })
     shims.push(shim)
     const base = await shim.baseUrl()
     let upstreamText = ''
@@ -392,7 +393,7 @@ describe('Doubao session stats and token usage end-to-end integration', () => {
 
   it('accounts for emulated tool calls and tools in both streaming and non-streaming responses and records failures', async () => {
     const shim = createDoubaoShim({
-      resolveCredentials: () => credentials,
+      sessionProvider: makeTestSessionProvider(() => credentials),
       toolEmulation: () => true,
     })
     shims.push(shim)

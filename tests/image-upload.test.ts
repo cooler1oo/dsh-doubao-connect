@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { DOUBAO_IMAGE_MODEL_ID, DOUBAO_PROVIDER, discoverDoubaoModels } from '../src/domain/catalog/index.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { toPiModel } from '../src/app/adapter/index.ts'
@@ -252,7 +253,7 @@ describe('image input end to end (four step chain)', () => {
   it('uploads, pre-handles and attaches a message image, and sends the text block too', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -340,7 +341,7 @@ describe('image input end to end (four step chain)', () => {
   it('several images in one message become multiple attachments of one block', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -374,7 +375,7 @@ describe('image input end to end (four step chain)', () => {
   it('a text only request keeps its shape: no 10052 block and no upload calls', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -398,7 +399,7 @@ describe('an upload failure never drops the image silently', () => {
         Result: { Results: [{ Uri: STORE_URI, UriStatus: 5000 }], RequestId: 'req-commit', PluginResult: [] },
       }),
     })
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -423,7 +424,7 @@ describe('an upload failure never drops the image silently', () => {
   it('a dead session during upload is a session failure, not a network one', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     // prepare_upload 被服务端按登录态拒绝。
@@ -461,7 +462,7 @@ describe('an upload failure never drops the image silently', () => {
   it('an unreadable image block fails the turn instead of being sent as text', async () => {
     const wire: Wire = { calls: [] }
     stubUpstream(wire)
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -491,7 +492,7 @@ describe('an upload failure never drops the image silently', () => {
         { status: 400, headers: { 'content-type': 'application/json' } },
       ),
     })
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {
@@ -522,7 +523,7 @@ describe('an upload failure never drops the image silently', () => {
         { status: 500, headers: { 'content-type': 'application/json' } },
       ),
     })
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
 
     const response = await postChat(shim, {

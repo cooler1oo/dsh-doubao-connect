@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { makeTestSessionProvider } from './helpers/test-session.ts'
 import { REQUIRED_COOKIE_NAMES, type DoubaoCredentials } from '../src/infra/account/index.ts'
 import { createDoubaoShim, requestOptions } from '../src/app/shim/index.ts'
 import { createTestUpstream, buildChatBody } from './helpers/test-session.ts'
@@ -388,7 +389,7 @@ describe('shim reasoning_content & requestOptions behaviors', () => {
       }),
     )
 
-    const shim = createDoubaoShim({ resolveCredentials: () => credentials })
+    const shim = createDoubaoShim({ sessionProvider: makeTestSessionProvider(() => credentials) })
     shims.push(shim)
     const base = await shim.baseUrl()
     const headers = {

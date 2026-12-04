@@ -270,10 +270,10 @@ describe('Wave 1A (#31): AccountSession unification, RiskCircuit & Lane A upload
       stats: new DoubaoStatsTracker(),
       transport: new UpstreamTransport(),
       fetchQuota: async () => ({ exhausted: false, windows: [], fetchedAt: Date.now() }),
-      uploadImage: async (_img, opts) => {
+      uploadImages: async (_imgs, opts) => {
         events.push('turn2:upload')
         seenCompatEpoch = opts.capturedEpoch
-        return { identifier: 'id-1', name: 'a.png', uri: 'tos://a', width: 10, height: 10, format: 'png' }
+        return [{ identifier: 'id-1', name: 'a.png', uri: 'tos://a', width: 10, height: 10, format: 'png' }]
       },
     })
 
