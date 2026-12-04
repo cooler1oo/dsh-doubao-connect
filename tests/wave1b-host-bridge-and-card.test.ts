@@ -50,6 +50,14 @@ vi.mock('react', async () => {
     },
     useCallback: <T>(fn: T) => fn,
     useMemo: <T>(fn: () => T) => fn(),
+    useSyncExternalStore: (subscribe: (l: () => void) => () => void, getSnapshot: () => unknown) => {
+      const idx = effectCursor++
+      if (effectEntries[idx] === undefined) {
+        const cleanup = subscribe(() => {})
+        effectEntries[idx] = typeof cleanup === 'function' ? { cleanup } : {}
+      }
+      return getSnapshot()
+    },
   }
 })
 
@@ -69,7 +77,8 @@ import {
   DOUBAO_QUOTA_PATH,
   DOUBAO_SAVE_PATH,
   DOUBAO_STATS_PATH,
-} from '../src/client/contract.ts'
+} from '../src/shared/index.ts'
+import { resetCatalogStoreForTests } from '../src/client/DoubaoCatalogStore.ts'
 import {
   POLL_INTERVAL_MS,
   useQuotaCardController,
@@ -83,6 +92,7 @@ import {
 import { jsonResponse, makeTestSession, sseFrame, sseResponse } from './helpers/test-session.ts'
 
 function resetReactHooks(): void {
+  resetCatalogStoreForTests()
   stateHooks.length = 0
   refHooks.length = 0
   effectEntries.length = 0
