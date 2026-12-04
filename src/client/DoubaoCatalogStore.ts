@@ -98,6 +98,19 @@ export function resolveClientText(
   return ''
 }
 
+function raceWithCallerSignal(task: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) return task
+  if (signal.aborted) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => { resolve() }
+    signal.addEventListener('abort', onAbort, { once: true })
+    void task.finally(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
 export async function refreshDoubaoCatalog(force = false, signal?: AbortSignal): Promise<void> {
   if (typeof fetch !== 'function') return
   const now = Date.now()
@@ -105,10 +118,10 @@ export async function refreshDoubaoCatalog(force = false, signal?: AbortSignal):
     if (now - lastFetchedAt < MIN_FOCUS_REFRESH_GAP_MS && catalogSnapshot !== undefined) {
       return
     }
-    if (inflightPost !== undefined) return inflightPost
-    if (inflightGet !== undefined) return inflightGet
+    if (inflightPost !== undefined) return raceWithCallerSignal(inflightPost, signal)
+    if (inflightGet !== undefined) return raceWithCallerSignal(inflightGet, signal)
   } else if (inflightPost !== undefined) {
-    return inflightPost
+    return raceWithCallerSignal(inflightPost, signal)
   }
 
   const seq = ++requestSeq
@@ -123,7 +136,6 @@ export async function refreshDoubaoCatalog(force = false, signal?: AbortSignal):
         method,
         credentials: 'same-origin',
         headers,
-        ...(signal === undefined ? {} : { signal }),
       })
       if (!response.ok) return
       const parsed = (await response.json()) as DoubaoCatalogView
@@ -150,7 +162,7 @@ export async function refreshDoubaoCatalog(force = false, signal?: AbortSignal):
   } else {
     inflightGet = task
   }
-  return task
+  return raceWithCallerSignal(task, signal)
 }
 
 export function setDoubaoCatalogSnapshot(next: DoubaoCatalogView | undefined): void {

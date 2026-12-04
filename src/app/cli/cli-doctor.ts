@@ -13,7 +13,6 @@ import {
   DOUBAO_MODELS,
   DOUBAO_PROVIDER,
   DOUBAO_PROVIDER_DISPLAY_NAME,
-  discoverDoubaoModels,
 } from '../../domain/catalog/index.ts'
 import { classifyDoubaoFailure, DoubaoUpstreamError } from '../../domain/wire/index.ts'
 import {
@@ -70,6 +69,7 @@ export interface DoctorOptions {
 export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorReport> {
   const force = options.force === true
   const session = options.session ?? new AccountSession()
+  const discovery = createModelDiscovery({ session })
   const checks: DoctorCheck[] = []
 
   // ---- 1. credentials -------------------------------------------------
@@ -155,7 +155,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         const unauthorized = await fetch(`${base}/healthz`, {
           headers: { Authorization: 'Bearer wrong-secret' },
         })
-        const models = discoverDoubaoModels()
+        const models = discovery.list()
 
         checks.push({
           name: 'provider',
@@ -230,7 +230,6 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   }
 
   // ---- 6. model discovery ---------------------------------------------
-  const discovery = createModelDiscovery({ session })
   const offered = discovery.list()
   const staticIds = new Set(DOUBAO_MODELS.map((m) => m.id))
   const hasCachedModels = offered.length !== DOUBAO_MODELS.length

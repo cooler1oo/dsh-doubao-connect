@@ -351,7 +351,7 @@ export function useQuotaCardController(props: DoubaoCardProps): QuotaCardControl
       const view = await postAuthLogin(unmountSignal())
       if (!mountedRef.current) return
       setAuth(view)
-      if (!view.signedIn) {
+      if (!view.ok || !view.signedIn) {
         setAuthError(t('auth.loginFailed', { reason: view.detail ?? 'unknown error' }))
       } else {
         void onRefresh()

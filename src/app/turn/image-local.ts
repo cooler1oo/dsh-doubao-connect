@@ -113,7 +113,7 @@ export async function imageMarkdownLocal(
       continue
     }
     try {
-      const res = await doFetch(image.url, { signal: AbortSignal.timeout(timeoutMs) })
+      const res = await doFetch(image.url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' })
       if (res.url !== '' && !isHttpsUrl(res.url)) {
         await res.body?.cancel().catch(() => {})
         parts.push(fallback)

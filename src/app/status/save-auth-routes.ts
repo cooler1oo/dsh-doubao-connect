@@ -154,11 +154,12 @@ export function registerDoubaoAuthRoute(
           try {
             result = await runLogin()
           } catch (error: unknown) {
-            return { ...authView(session), detail: safeMessage(error) }
+            return { ...authView(session), ok: false, detail: safeMessage(error) }
           }
           if (result.ok !== true || result.pairs === undefined) {
             return {
               ...authView(session),
+              ok: false,
               detail: result.reason ?? '浏览器登录未完成',
             }
           }
@@ -170,6 +171,7 @@ export function registerDoubaoAuthRoute(
           } catch (error: unknown) {
             return {
               ...authView(session),
+              ok: false,
               detail: `登录成功但凭据保存失败：${safeMessage(error)}`,
             }
           }

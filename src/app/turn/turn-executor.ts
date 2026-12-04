@@ -13,6 +13,7 @@ import {
 } from '../../domain/catalog/index.ts'
 import {
   ConversationStore,
+  countNonSystemMessages,
   messagesPrefixHash,
   resolveSessionKey,
   type SessionAffinity,
@@ -123,7 +124,9 @@ export class TurnExecutor {
         credentials.reason ?? 'Doubao is not signed in',
         undefined,
         false,
-        { kind: 'session_dead' },
+        credentials.failureKind === 'dpapi'
+          ? { kind: 'upstream', local: true }
+          : { kind: 'session_dead', local: true },
       )
     }
 
@@ -196,7 +199,9 @@ export class TurnExecutor {
             activeCredentials.reason ?? 'Doubao is not signed in',
             undefined,
             false,
-            { kind: 'session_dead' },
+            activeCredentials.failureKind === 'dpapi'
+              ? { kind: 'upstream', local: true }
+              : { kind: 'session_dead', local: true },
           )
         }
         const plan = planTurnInLease({
@@ -237,6 +242,8 @@ export class TurnExecutor {
             throw overflowIfOversized(error, plan.prepared.prompt)
           }
           this.sessions.forget(sessionKey, activeAffinity)
+          isContinuationTurn = false
+          cachedPrefixMessages = 0
           const rebuilt = preparePromptAndVision(
             allMessages,
             allMessages,
@@ -283,21 +290,25 @@ export class TurnExecutor {
         : 'network'
       if (kind === 'session_dead') {
         this.sessions.forget(sessionKey, activeAffinity)
-        session.invalidateEpoch(activeEpoch, { clearDiskCredentials: true })
+        const isLocalAuthFailure = normalized instanceof DoubaoUpstreamError && normalized.local
+        if (!isLocalAuthFailure) {
+          session.invalidateEpoch(activeEpoch, { clearDiskCredentials: true })
+        }
       }
       throw normalized
     }
 
     if (!imageModel && result.conversationId !== undefined) {
+      const nonSystemCount = countNonSystemMessages(allMessages)
       this.sessions.remember(
         sessionKey,
         result.conversationId,
-        allMessages.length + 1,
+        nonSystemCount + 1,
         Date.now(),
         activeAffinity,
         {
-          prefixHash: messagesPrefixHash(allMessages, allMessages.length),
-          prefixHashCount: allMessages.length,
+          prefixHash: messagesPrefixHash(allMessages, nonSystemCount),
+          prefixHashCount: nonSystemCount,
         },
       )
     }
