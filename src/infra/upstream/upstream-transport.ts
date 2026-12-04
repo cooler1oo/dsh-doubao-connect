@@ -1,13 +1,18 @@
 /**
  * Pure HTTP upstream transport for Doubao `/chat/completion` & account probe
- * (`src/infra/upstream/upstream-transport.ts`, ADR-0001, ADR-0002 v2 & ADR-0003).
+ * (`src/infra/upstream/upstream-transport.ts`, ADR-0001, ADR-0002 v2, ADR-0003 & Rework #39).
  *
  *   - Reuses the outer Lane A `TurnLease` — NEVER re-enters `withTurnSlot`.
  *   - Uses `AccountSession.buildApiHeaders()` / `buildApiQueryUrl()` (Fail-Closed).
  *   - TaskMode runs a bounded dual-channel state machine:
  *       * Immediate graceful SSE close once DSH tool calls are bridged.
  *       * Non-risk / non-auth tail stream errors never discard bridged tool calls.
- *       * 45s total idle ceiling + 15s grace window after `STREAM_TIMEOUT_CONTROL`.
+ *       * 120s slow-thinking idle ceiling + 15s grace window after `STREAM_TIMEOUT_CONTROL`.
+ *       * All valid server progress frames refresh the activity timer (empty chunks &
+ *         duplicate timeout control frames do not).
+ *       * Bounded timeout synchronously aborts Lane B `tool_local` polling.
+ *       * Best-effort, non-blocking, RiskCircuit-safe `/chat/stop` finalize protocol
+ *         on tool handoff or bounded timeout to prevent 10-minute zombie server tasks.
  *       * Zero silent downgrade to plain chat on `710010702` / timeout.
  *   - Opens `RiskCircuit` on upstream `710022004`; clears it on healthy reply.
  *
@@ -16,16 +21,19 @@
 import type { EmulatedToolCall } from '../../domain/tools/index.ts'
 import {
   CHAT_ENDPOINT,
+  CHAT_STOP_ENDPOINT,
   CODE_RATE_LIMITED,
   CODE_SESSION_DEAD,
   DoubaoUpstreamError,
   StreamAssembler,
   buildChatBody,
+  isProgressFrame,
   parseFrames,
   taskModeEnabled,
   type ChatRequestOptions,
   type DoubaoChatResult,
   type StreamCallbacks,
+  type StreamFrame,
 } from '../../domain/wire/index.ts'
 import {
   CORE_AUTH_COOKIE_NAMES,
@@ -36,8 +44,9 @@ import {
 import { resolveTaskEnvContext, taskWorkspaceOf } from './task-env.ts'
 import { runToolLocalResponder } from './tool-local-responder.ts'
 
-export const DEFAULT_TASK_IDLE_TIMEOUT_MS = 45_000
+export const DEFAULT_TASK_IDLE_TIMEOUT_MS = 120_000
 export const DEFAULT_STREAM_TIMEOUT_GRACE_MS = 15_000
+const DEFAULT_TASK_STOP_TIMEOUT_MS = 3_000
 
 export interface UpstreamTransportOptions {
   taskIdleTimeoutMs?: number
@@ -64,11 +73,43 @@ function isRiskOrAuthError(error: unknown): boolean {
   return error.httpStatus === 401 || error.httpStatus === 403
 }
 
+function stopTaskBestEffort(
+  session: AccountSession,
+  lease: TurnLease,
+  input: {
+    conversationId: string | undefined
+    messageId: string | undefined
+    uniqueKey: string
+    credentials?: DoubaoCredentials
+  },
+): void {
+  // Never pierce an active RiskCircuit or a stale epoch.
+  if (session.isRiskCircuitOpen() || session.getEpoch() !== lease.epoch) return
+  const payload: Record<string, string> = {
+    ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+    ...(input.messageId ? { message_id: input.messageId } : {}),
+    unique_key: input.uniqueKey,
+  }
+  void session
+    .requestApi({
+      endpoint: CHAT_STOP_ENDPOINT,
+      method: 'POST',
+      body: payload,
+      stripHeaders: ['last-event-id'],
+      ...(input.credentials === undefined ? {} : { credentials: input.credentials }),
+      capturedEpoch: lease.epoch,
+      timeoutMs: DEFAULT_TASK_STOP_TIMEOUT_MS,
+      respectRiskCircuit: true,
+      invalidateOnAuthFailure: false,
+    })
+    .catch(() => {})
+}
+
 async function consumeStream(
   response: Response,
   assembler: StreamAssembler,
   stopSignal: AbortSignal,
-  onMeaningfulFrame?: (event: string) => void,
+  onFrame?: (frame: StreamFrame) => void,
 ): Promise<DoubaoChatResult> {
   const reader = response.body?.getReader()
   if (!reader) throw new DoubaoUpstreamError('Doubao returned an empty response body.')
@@ -95,7 +136,7 @@ async function consumeStream(
         if (process.env.DSH_DOUBAO_CONNECT_DEBUG_FRAMES === '1' && frame.data) {
           process.stderr.write(`[frame ${frame.event || '(none)'}] ${frame.data.slice(0, 1500)}\n`)
         }
-        onMeaningfulFrame?.(frame.event ?? '')
+        onFrame?.(frame)
         assembler.handleFrame(frame)
       }
       if (assembler.isEnded) break
@@ -106,7 +147,7 @@ async function consumeStream(
         const { frames, rest } = parseFrames(buffer + tail)
         buffer = rest
         for (const frame of frames) {
-          onMeaningfulFrame?.(frame.event ?? '')
+          onFrame?.(frame)
           assembler.handleFrame(frame)
         }
       }
@@ -236,6 +277,8 @@ export class UpstreamTransport {
         kind: 'network',
         transport: true,
       })
+      // Synchronously abort both SSE and Lane B tool_local polling.
+      laneBAbort.abort(boundedTimeoutError)
       sseStopAbort.abort(boundedTimeoutError)
     }
 
@@ -313,10 +356,10 @@ export class UpstreamTransport {
     let result: DoubaoChatResult | undefined
     let streamError: unknown
     try {
-      result = await consumeStream(response, assembler, sseSignal, (event) => {
-        if (event === 'STREAM_TIMEOUT_CONTROL') {
+      result = await consumeStream(response, assembler, sseSignal, (frame) => {
+        if (frame.event === 'STREAM_TIMEOUT_CONTROL') {
           armGraceTimer()
-        } else if (event === 'SSE_ACK') {
+        } else if (isProgressFrame(frame)) {
           refreshActivity(true)
         }
       })
@@ -325,13 +368,30 @@ export class UpstreamTransport {
     } finally {
       clearTimers()
       streamDone = true
+      if ((boundedTimeoutError !== undefined || streamError !== undefined) && !laneBAbort.signal.aborted) {
+        laneBAbort.abort(boundedTimeoutError ?? streamError)
+      }
       await responderPromise
     }
 
     if (laneBFatalError !== undefined) throw laneBFatalError
     if (isRiskOrAuthError(streamError)) throw streamError
+
+    const snapshot = result ?? assembler.partialResult()
+    const shouldStopTask = isTask
+      && !assembler.isEnded
+      && (taskToolCalls.length > 0 || boundedTimeoutError !== undefined)
+    if (shouldStopTask) {
+      stopTaskBestEffort(session, lease, {
+        conversationId: snapshot.conversationId,
+        messageId: snapshot.messageId,
+        uniqueKey,
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+      })
+    }
+
     if (taskToolCalls.length > 0) {
-      return { ...(result ?? assembler.partialResult()), toolCalls: taskToolCalls }
+      return { ...snapshot, toolCalls: taskToolCalls }
     }
     if (boundedTimeoutError !== undefined) throw boundedTimeoutError
     if (localOperationRejected) {

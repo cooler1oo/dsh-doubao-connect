@@ -1,11 +1,11 @@
 /**
  * Lane B `tool_local` responder for TaskMode (`Agent-GeneralTask`) turns
- * (ADR-0001, Spec §2.2, Adversarial Review Log #1 & #3).
+ * (ADR-0001, Spec §2.2, Adversarial Review Log #1 & #3, Rework #39).
  *
  *   - Routes HTTP through `AccountSession.requestApi()` (private `doubao-http.ts`).
  *   - Queue-free: never acquires Lane A `withTurnSlot` (zero deadlock).
- *   - Bound to `AbortSignal.any([turnSignal, epochSignal])` so relogin or
- *     cancellation immediately terminates polling.
+ *   - Bound to `AbortSignal.any([turnSignal, epochSignal])` so relogin,
+ *     bounded timeout, or cancellation immediately terminates polling.
  *   - On `710022004`: immediately opens RiskCircuit (`capturedEpoch`) and
  *     aborts the turn via `onFatalError`.
  *   - On `710012001` (or HTTP 401/403): immediately calls
@@ -14,6 +14,9 @@
  *   - Distinguishes normal "not ready" polling code (`710010702`) from
  *     unexpected errors: `710010702` never increments the consecutive error
  *     counter; unexpected errors use exponential backoff with a hard cap of 5.
+ *   - Ack resilience (#39): once valid DSH tool calls are parsed, transient
+ *     non-risk / non-auth failures on `upload_command_result` or `msg/complete`
+ *     never discard the bridged tool calls.
  *
  * @module dsh-doubao-connect/infra/upstream/tool-local-responder
  */
@@ -276,6 +279,8 @@ export async function runToolLocalResponder(
             mapped.reason,
           )
         }
+        let ackFatal = false
+        let ackSucceeded = false
         try {
           const uploaded = await postToolJson(TOOL_LOCAL_UPLOAD_ENDPOINT, {
             device_id: deviceId,
@@ -295,16 +300,27 @@ export async function runToolLocalResponder(
               workspace_ready: false,
             },
           })
-          if (checkControlCode(uploaded) !== 'ok') return localOperationRejected
-          const completed = await postToolJson(TOOL_LOCAL_COMPLETE_ENDPOINT, { msg_id: msgId })
-          if (checkControlCode(completed) !== 'ok') return localOperationRejected
+          const uploadStatus = checkControlCode(uploaded)
+          if (uploadStatus === 'fatal') {
+            ackFatal = true
+          } else if (uploadStatus === 'ok') {
+            const completed = await postToolJson(TOOL_LOCAL_COMPLETE_ENDPOINT, { msg_id: msgId })
+            const completeStatus = checkControlCode(completed)
+            if (completeStatus === 'fatal') {
+              ackFatal = true
+            } else if (completeStatus === 'ok') {
+              ackSucceeded = true
+            }
+          }
         } catch {
-          return localOperationRejected
+          // Transient upload/complete failure: preserve valid bridged DSH tool calls below.
         }
+        if (ackFatal) return localOperationRejected
         if (mapped.calls.length > 0) {
           onToolCalls(mapped.calls)
           return true
         }
+        if (!ackSucceeded) return localOperationRejected
         seq += 1
         continue
       }

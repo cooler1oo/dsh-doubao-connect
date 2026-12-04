@@ -5,7 +5,6 @@
  * @module dsh-doubao-connect/domain/wire/sse-frames
  */
 import {
-  assembleReplyText,
   collectBlocks,
   createBlockCollectState,
   extractModel,
@@ -135,16 +134,105 @@ function collectTelemetry(payload: unknown, target: DoubaoUpstreamTelemetry): vo
   }
 }
 
+
+function hasMeaningfulValue(value: unknown): boolean {
+  if (typeof value === 'string') return value.length > 0
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value === 'boolean') return true
+  if (Array.isArray(value)) return value.some((item) => hasMeaningfulValue(item))
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((item) => hasMeaningfulValue(item))
+  }
+  return false
+}
+
+/**
+ * Whether an SSE frame represents genuine server progress that should refresh
+ * the TaskMode activity timer (excludes timeout control frames, terminal frames,
+ * and empty keepalive/no-op chunks).
+ */
+export function isProgressFrame(frame: StreamFrame): boolean {
+  const name = frame.event ?? ''
+  if (name === 'STREAM_TIMEOUT_CONTROL' || name === 'STREAM_ERROR' || name === 'SSE_REPLY_END') {
+    return false
+  }
+  if (name === 'SSE_ACK') return true
+  if (!frame.data) return false
+  const payload = parseJsonObject(frame.data)
+  if (payload === undefined) return false
+  if (Object.keys(payload).length === 0) return false
+  if (name === 'STREAM_CHUNK' || name === 'CHUNK_DELTA') {
+    return hasMeaningfulValue(payload)
+  }
+  return true
+}
+
+type ChannelEmitMode = 'notify' | 'delta' | 'chunk'
+
+interface TextChannelState {
+  emitted: string
+  pendingNotify: string
+  cumulative: boolean
+}
+
+function computeChannelDelta(
+  channel: TextChannelState,
+  piece: string,
+  mode: ChannelEmitMode,
+): string {
+  if (!piece) return ''
+  let delta = piece
+
+  if (mode === 'delta') {
+    // Pure incremental token delta (`CHUNK_DELTA`): never strip against `emitted`.
+    channel.pendingNotify = ''
+  } else if (mode === 'notify') {
+    // `STREAM_MSG_NOTIFY` carries a snapshot of the message so far.
+    if (channel.emitted !== '' && piece.startsWith(channel.emitted)) {
+      delta = piece.slice(channel.emitted.length)
+    }
+    if (delta !== '') {
+      channel.emitted += delta
+    }
+    channel.pendingNotify = channel.emitted
+    return delta
+  } else if (channel.pendingNotify !== '') {
+    const pending = channel.pendingNotify
+    channel.pendingNotify = ''
+    if (piece.startsWith(pending)) {
+      if (piece.length > pending.length) {
+        channel.cumulative = true
+        delta = piece.slice(pending.length)
+      } else {
+        channel.cumulative = true
+        delta = ''
+      }
+    }
+  } else if (channel.emitted !== '' && piece.startsWith(channel.emitted)) {
+    if (piece.length > channel.emitted.length && channel.emitted.length > 1) {
+      channel.cumulative = true
+      delta = piece.slice(channel.emitted.length)
+    } else if (channel.cumulative && piece.length === channel.emitted.length) {
+      // Trailing `is_finish` replay of an already-observed cumulative snapshot.
+      delta = ''
+    }
+  }
+
+  if (delta !== '') {
+    channel.emitted += delta
+  }
+  return delta
+}
+
 /** Stateful pure SSE stream assembler (decoupled from Fetch/ReadableStream). */
 export class StreamAssembler {
   private readonly callbacks: StreamCallbacks | undefined
-  private readonly texts: string[] = []
-  private readonly notifyTexts: string[] = []
   private readonly images: DoubaoImage[] = []
-  private readonly reasoningParts: string[] = []
   private readonly blockState = createBlockCollectState()
   private readonly events = new Set<string>()
   private readonly telemetry: DoubaoUpstreamTelemetry = {}
+  private readonly answerChannel: TextChannelState = { emitted: '', pendingNotify: '', cumulative: false }
+  private readonly thinkingChannel: TextChannelState = { emitted: '', pendingNotify: '', cumulative: false }
   private conversationId: string | undefined
   private messageId: string | undefined
   private model: string | undefined
@@ -153,9 +241,6 @@ export class StreamAssembler {
   private ended = false
   private intentionAgent: string | undefined
   private taskAgentError: string | undefined
-  private emittedText = ''
-  private emittedThinking = ''
-  private pendingNotifyText = ''
 
   constructor(callbacks?: StreamCallbacks) {
     this.callbacks = callbacks
@@ -226,13 +311,10 @@ export class StreamAssembler {
         const acc = { answer: [] as string[], thinking: [] as string[], images: this.images }
         collectBlocks(record.content?.content_block, acc, this.blockState)
         for (const piece of acc.thinking) {
-          this.emitThinking(piece, true)
+          this.emitThinking(piece, 'notify')
         }
         for (const piece of acc.answer) {
-          if (!piece) continue
-          this.notifyTexts.push(piece)
-          this.pendingNotifyText += piece
-          this.emitText(piece, true)
+          this.emitText(piece, 'notify')
         }
       }
       return
@@ -241,15 +323,14 @@ export class StreamAssembler {
     if (name === 'STREAM_CHUNK' || name === 'CHUNK_DELTA') {
       this.model = this.model ?? extractModel(payload)
       this.thinking = this.thinking || extractThinking(payload)
+      const mode: ChannelEmitMode = name === 'CHUNK_DELTA' ? 'delta' : 'chunk'
       const acc = { answer: [] as string[], thinking: [] as string[], images: this.images }
       collectBlocks(payload, acc, this.blockState)
       for (const piece of acc.thinking) {
-        this.emitThinking(piece, false)
+        this.emitThinking(piece, mode)
       }
       for (const text of acc.answer) {
-        if (!text) continue
-        this.texts.push(text)
-        this.emitText(text, false)
+        this.emitText(text, mode)
       }
       return
     }
@@ -259,61 +340,39 @@ export class StreamAssembler {
     }
   }
 
-  private emitThinking(piece: string, allowSingleCharPrefix: boolean): void {
-    if (!piece) return
-    let delta = piece
-    if (
-      this.emittedThinking !== ''
-      && (allowSingleCharPrefix || this.emittedThinking.length > 1)
-      && piece.startsWith(this.emittedThinking)
-    ) {
-      delta = piece.slice(this.emittedThinking.length)
-    }
+  private emitThinking(piece: string, mode: ChannelEmitMode): void {
+    const delta = computeChannelDelta(this.thinkingChannel, piece, mode)
     if (!delta) return
-    this.emittedThinking += delta
-    this.reasoningParts.push(delta)
     this.callbacks?.onThinking?.(delta)
   }
 
-  private emitText(piece: string, isNotify: boolean): void {
-    if (!piece) return
-    let delta = piece
-    if (!isNotify && this.pendingNotifyText !== '') {
-      if (piece.startsWith(this.pendingNotifyText)) {
-        delta = piece.slice(this.pendingNotifyText.length)
-      }
-      this.pendingNotifyText = ''
-    } else if (
-      this.emittedText !== ''
-      && (isNotify || this.emittedText.length > 1)
-      && piece.startsWith(this.emittedText)
-    ) {
-      delta = piece.slice(this.emittedText.length)
-    }
+  private emitText(piece: string, mode: ChannelEmitMode): void {
+    const delta = computeChannelDelta(this.answerChannel, piece, mode)
     if (!delta) return
-    this.emittedText += delta
     this.callbacks?.onText?.(delta)
   }
 
   /** Snapshot accumulated state without requiring `SSE_REPLY_END` (used on tool handoff). */
   partialResult(): DoubaoChatResult {
-    const text = assembleReplyText(this.notifyTexts.join(''), this.texts.join('')).trimStart()
+    const text = this.answerChannel.emitted.trimStart()
+    const reasoningText = this.thinkingChannel.emitted
     const uniqueImages = [...new Map(this.images.map((image) => [image.url, image])).values()]
     return {
       text,
       ...(this.model !== undefined ? { model: this.model } : {}),
       ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
       ...(this.messageId !== undefined ? { messageId: this.messageId } : {}),
-      ...(this.reasoningParts.length > 0 ? { reasoningText: this.reasoningParts.join('') } : {}),
+      ...(reasoningText !== '' ? { reasoningText } : {}),
       ...(this.intentionAgent !== undefined ? { intentionAgent: this.intentionAgent } : {}),
       ...(Object.keys(this.telemetry).length > 0 ? { telemetry: this.telemetry } : {}),
       images: uniqueImages,
-      thinking: this.thinking || this.blockState.sawThinkingBlock === true || this.reasoningParts.length > 0,
+      thinking: this.thinking || this.blockState.sawThinkingBlock === true || reasoningText !== '',
     }
   }
 
   finalize(): DoubaoChatResult {
-    const text = assembleReplyText(this.notifyTexts.join(''), this.texts.join('')).trimStart()
+    const text = this.answerChannel.emitted.trimStart()
+    const reasoningText = this.thinkingChannel.emitted
     if (this.taskAgentError !== undefined) {
       throw new DoubaoUpstreamError(
         `Doubao accepted the task but its executing runtime was unreachable (${this.taskAgentError}).`,
@@ -321,7 +380,7 @@ export class StreamAssembler {
       )
     }
     if (!this.ended) {
-      const received = this.texts.join('').length + this.notifyTexts.join('').length
+      const received = this.answerChannel.emitted.length
       throw new DoubaoUpstreamError(
         `Doubao closed the stream before the reply finished${received > 0 ? ` after ${received} characters` : ''}; the answer is incomplete. Retry the turn.`,
         undefined,
@@ -344,11 +403,11 @@ export class StreamAssembler {
       ...(this.model !== undefined ? { model: this.model } : {}),
       ...(this.conversationId !== undefined ? { conversationId: this.conversationId } : {}),
       ...(this.messageId !== undefined ? { messageId: this.messageId } : {}),
-      ...(this.reasoningParts.length > 0 ? { reasoningText: this.reasoningParts.join('') } : {}),
+      ...(reasoningText !== '' ? { reasoningText } : {}),
       ...(this.intentionAgent !== undefined ? { intentionAgent: this.intentionAgent } : {}),
       ...(Object.keys(this.telemetry).length > 0 ? { telemetry: this.telemetry } : {}),
       images: uniqueImages,
-      thinking: this.thinking || this.blockState.sawThinkingBlock === true || this.reasoningParts.length > 0,
+      thinking: this.thinking || this.blockState.sawThinkingBlock === true || reasoningText !== '',
     }
   }
 }

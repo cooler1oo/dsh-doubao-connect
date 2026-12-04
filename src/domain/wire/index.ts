@@ -7,6 +7,7 @@ export {
   ACCOUNT_ENDPOINT,
   ACTION_BAR_BRIEF_LIST_ENDPOINT,
   CHAT_ENDPOINT,
+  CHAT_STOP_ENDPOINT,
   DEFAULT_BOT_ID,
   QUOTA_ENDPOINT,
   TOOL_LOCAL_ACK_ENDPOINT,
@@ -66,6 +67,7 @@ export {
 
 export {
   StreamAssembler,
+  isProgressFrame,
   parseFrames,
 } from './sse-frames.ts'
 

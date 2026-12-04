@@ -154,17 +154,31 @@ export interface FitPromptOptions {
  * Fit the outgoing transcript under Doubao's UTF-8 byte ceiling, dropping oldest
  * text-only turns first.
  *
- * Per Spec §3 / ADR-0005:
+ * Per Spec §3 / ADR-0005 / Rework #39:
  *   - Never `JSON.stringify` `image_url` blocks.
  *   - Never silently drop any history message that contains an image: if trimming
  *     would discard an image-bearing message, throw an actionable `context_overflow`.
+ *   - When `contractText` itself exhausts or exceeds the byte budget (or leaves too
+ *     few bytes for even one character of the latest message), explicitly throw
+ *     `context_overflow` instead of silently truncating the user message to 1 char.
  */
 export function fitPromptToByteBudget<T extends { role?: string; content?: unknown }>(
   messages: readonly T[],
   contractText: string,
   options: FitPromptOptions = {},
 ): { messages: T[]; dropped: number; truncated: boolean } {
-  const budget = DOUBAO_PROMPT_BUDGET_BYTES - DOUBAO_BODY_SAFETY_BYTES - utf8ByteLength(contractText)
+  const maxPromptBytes = DOUBAO_PROMPT_BUDGET_BYTES - DOUBAO_BODY_SAFETY_BYTES
+  const contractBytes = utf8ByteLength(contractText)
+  const budget = maxPromptBytes - contractBytes
+  if (budget <= 0) {
+    throw new DoubaoUpstreamError(
+      `context window exceeded: 工具契约文本本身占用 ${contractBytes} 字节，已超出豆包请求字节预算（${maxPromptBytes} 字节）。请减少声明的工具数量或精简工具描述后重试。`,
+      undefined,
+      false,
+      { kind: 'context_overflow', local: true },
+    )
+  }
+
   const bytes = (list: readonly T[]): number => utf8ByteLength(buildPrompt(list as never))
   if (bytes(messages) <= budget) return { messages: [...messages], dropped: 0, truncated: false }
   if (messages.length === 0) return { messages: [], dropped: 0, truncated: false }
@@ -194,7 +208,6 @@ export function fitPromptToByteBudget<T extends { role?: string; content?: unkno
 
   const last = kept[kept.length - 1]!
   const text = typeof last.content === 'string' ? last.content : flattenContent(last.content)
-  const effectiveBudget = Math.max(4, budget)
   const measureCandidate = (candidate: string): number => bytes([{ ...last, content: candidate } as T])
   let lo = 0
   let hi = text.length
@@ -203,7 +216,7 @@ export function fitPromptToByteBudget<T extends { role?: string; content?: unkno
     const adjusted = mid < text.length && text.charCodeAt(mid) >= 0xdc00 && text.charCodeAt(mid) <= 0xdfff
       ? mid + 1
       : mid
-    if (measureCandidate(text.slice(adjusted)) <= effectiveBudget) {
+    if (measureCandidate(text.slice(adjusted)) <= budget) {
       hi = mid
     } else {
       lo = mid + 1
@@ -213,13 +226,14 @@ export function fitPromptToByteBudget<T extends { role?: string; content?: unkno
   if (cut < text.length && text.charCodeAt(cut) >= 0xdc00 && text.charCodeAt(cut) <= 0xdfff) {
     cut += 1
   }
-  let tail = text.slice(cut)
+  const tail = text.slice(cut)
   if (tail === '' && text.length > 0) {
-    const lastUnit = text.charCodeAt(text.length - 1)
-    const start = lastUnit >= 0xdc00 && lastUnit <= 0xdfff && text.length >= 2
-      ? text.length - 2
-      : text.length - 1
-    tail = text.slice(start)
+    throw new DoubaoUpstreamError(
+      `context window exceeded: 剩余字节预算（${budget} 字节）不足以容纳当前用户消息。请减少声明的工具数量或缩短输入后重试。`,
+      undefined,
+      false,
+      { kind: 'context_overflow', local: true },
+    )
   }
   const clipped = { ...last, content: tail } as T
   return { messages: [clipped], dropped, truncated: true }
