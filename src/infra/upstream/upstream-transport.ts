@@ -42,6 +42,7 @@ import {
   type TurnLease,
 } from '../account/index.ts'
 import { resolveTaskEnvContext, taskWorkspaceOf } from './task-env.ts'
+import { createTaskWatchdog } from './task-watchdog.ts'
 import { runToolLocalResponder } from './tool-local-responder.ts'
 
 export const DEFAULT_TASK_IDLE_TIMEOUT_MS = 120_000
@@ -51,6 +52,7 @@ const DEFAULT_TASK_STOP_TIMEOUT_MS = 3_000
 export interface UpstreamTransportOptions {
   taskIdleTimeoutMs?: number
   streamTimeoutGraceMs?: number
+  headerTimeoutMs?: number
 }
 
 export interface SendTurnOptions extends ChatRequestOptions {
@@ -58,6 +60,7 @@ export interface SendTurnOptions extends ChatRequestOptions {
   credentials?: DoubaoCredentials
   taskIdleTimeoutMs?: number
   streamTimeoutGraceMs?: number
+  headerTimeoutMs?: number
 }
 
 function assertValidLease(lease: TurnLease, session: AccountSession): void {
@@ -83,8 +86,13 @@ function stopTaskBestEffort(
     credentials?: DoubaoCredentials
   },
 ): void {
-  // Never pierce an active RiskCircuit or a stale epoch.
-  if (session.isRiskCircuitOpen() || session.getEpoch() !== lease.epoch) return
+  // Never pierce an active RiskCircuit, stale epoch, caller abort, or pre-ACK turn.
+  if (
+    session.isRiskCircuitOpen()
+    || session.getEpoch() !== lease.epoch
+    || lease.signal.aborted
+    || (input.conversationId === undefined && input.messageId === undefined)
+  ) return
   const payload: Record<string, string> = {
     ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
     ...(input.messageId ? { message_id: input.messageId } : {}),
@@ -164,10 +172,12 @@ async function consumeStream(
 export class UpstreamTransport {
   private readonly defaultTaskIdleTimeoutMs: number
   private readonly defaultStreamTimeoutGraceMs: number
+  private readonly defaultHeaderTimeoutMs: number | undefined
 
   constructor(options: UpstreamTransportOptions = {}) {
     this.defaultTaskIdleTimeoutMs = options.taskIdleTimeoutMs ?? DEFAULT_TASK_IDLE_TIMEOUT_MS
     this.defaultStreamTimeoutGraceMs = options.streamTimeoutGraceMs ?? DEFAULT_STREAM_TIMEOUT_GRACE_MS
+    this.defaultHeaderTimeoutMs = options.headerTimeoutMs
   }
 
   /** Execute a single attempt under an already-held Lane A `TurnLease`. */
@@ -184,7 +194,9 @@ export class UpstreamTransport {
         credentials.reason ?? 'Doubao credentials unavailable.',
         undefined,
         false,
-        { kind: 'session_dead' },
+        credentials.failureKind === 'dpapi'
+          ? { kind: 'upstream', local: true }
+          : { kind: 'session_dead', local: true },
       )
     }
     const missing = CORE_AUTH_COOKIE_NAMES.filter((name) => !credentials.pairs.get(name))
@@ -199,8 +211,6 @@ export class UpstreamTransport {
 
     const isTask = taskModeEnabled(options, process.env.DSH_DOUBAO_CONNECT_TASK)
     const fingerprint = session.getFingerprint()
-    const url = session.buildApiQueryUrl(CHAT_ENDPOINT, undefined, options.credentials)
-    const headers = session.buildApiHeaders({ 'content-type': 'application/json' }, options.credentials)
 
     const bodyObj = buildChatBody(
       prompt,
@@ -223,18 +233,28 @@ export class UpstreamTransport {
     const combinedSignal = AbortSignal.any([lease.signal, laneBAbort.signal])
     const sseSignal = AbortSignal.any([combinedSignal, sseStopAbort.signal])
     let laneBFatalError: DoubaoUpstreamError | undefined
-    let boundedTimeoutError: DoubaoUpstreamError | undefined
 
-    let response: Response
+    const headerTimeoutMs = options.headerTimeoutMs ?? this.defaultHeaderTimeoutMs
+    let streamResult: Awaited<ReturnType<AccountSession['openApiStream']>>
     try {
-      response = await fetch(url, {
+      streamResult = await session.openApiStream({
+        endpoint: CHAT_ENDPOINT,
         method: 'POST',
-        headers,
         body,
+        extraHeaders: { 'content-type': 'application/json' },
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+        capturedEpoch: lease.epoch,
         signal: sseSignal,
+        ...(headerTimeoutMs === undefined ? {} : { headerTimeoutMs }),
+        respectRiskCircuit: true,
+        invalidateOnAuthFailure: true,
       })
     } catch (error) {
       if (laneBFatalError !== undefined) throw laneBFatalError
+      if (error instanceof DoubaoUpstreamError) throw error
+      if (error instanceof Error && (error.name === 'FingerprintMissingError' || error.name === 'RiskCircuitBlockedError')) {
+        throw error
+      }
       if (lease.signal.aborted) throw error
       throw new DoubaoUpstreamError(
         `Doubao request did not reach the server: ${(error as Error).message}`,
@@ -244,78 +264,52 @@ export class UpstreamTransport {
       )
     }
 
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '')
+    if (!streamResult.ok) {
+      if (streamResult.riskTriggered) {
+        throw new DoubaoUpstreamError(
+          `豆包请求触发风控（${CODE_RATE_LIMITED}）：${streamResult.businessMessage ?? streamResult.rawText.slice(0, 160)}`.trim(),
+          CODE_RATE_LIMITED,
+          true,
+          { httpStatus: streamResult.httpStatus, kind: 'rate_limited' },
+        )
+      }
+      if (streamResult.sessionDead) {
+        throw new DoubaoUpstreamError(
+          `Doubao chat request failed with HTTP ${streamResult.httpStatus}. ${(streamResult.businessMessage ?? streamResult.rawText).slice(0, 200)}`.trim(),
+          streamResult.businessCode === CODE_SESSION_DEAD ? CODE_SESSION_DEAD : undefined,
+          false,
+          { httpStatus: streamResult.httpStatus, kind: 'session_dead' },
+        )
+      }
       throw new DoubaoUpstreamError(
-        `Doubao chat request failed with HTTP ${response.status}. ${detail.slice(0, 200)}`,
-        undefined,
+        `Doubao chat request failed with HTTP ${streamResult.httpStatus}. ${streamResult.rawText.slice(0, 200)}`,
+        streamResult.businessCode,
         false,
-        { httpStatus: response.status },
+        { httpStatus: streamResult.httpStatus },
       )
     }
 
-    session.absorbSetCookies(lease.epoch, response.headers)
-
+    const response = streamResult.response
     let streamDone = false
     let taskToolCalls: EmulatedToolCall[] = []
     let localOperationRejected = false
 
-    const idleTimeoutMs = options.taskIdleTimeoutMs ?? this.defaultTaskIdleTimeoutMs
-    const graceTimeoutMs = options.streamTimeoutGraceMs ?? this.defaultStreamTimeoutGraceMs
-    let idleTimer: ReturnType<typeof setTimeout> | undefined
-    let graceTimer: ReturnType<typeof setTimeout> | undefined
-
-    const clearTimers = (): void => {
-      if (idleTimer !== undefined) { clearTimeout(idleTimer); idleTimer = undefined }
-      if (graceTimer !== undefined) { clearTimeout(graceTimer); graceTimer = undefined }
-    }
-
-    const triggerBoundedTimeout = (reason: string): void => {
-      if (boundedTimeoutError !== undefined || sseStopAbort.signal.aborted) return
-      clearTimers()
-      boundedTimeoutError = new DoubaoUpstreamError(reason, undefined, false, {
-        kind: 'network',
-        transport: true,
-      })
-      // Synchronously abort both SSE and Lane B tool_local polling.
-      laneBAbort.abort(boundedTimeoutError)
-      sseStopAbort.abort(boundedTimeoutError)
-    }
-
-    const refreshActivity = (clearGrace = true): void => {
-      if (!isTask || sseStopAbort.signal.aborted) return
-      if (clearGrace && graceTimer !== undefined) {
-        clearTimeout(graceTimer)
-        graceTimer = undefined
-      }
-      if (idleTimer !== undefined) clearTimeout(idleTimer)
-      idleTimer = setTimeout(() => {
-        triggerBoundedTimeout(
-          `Doubao TaskMode stream remained idle for ${Math.round(idleTimeoutMs / 1000)}s without progress; retry the turn.`,
-        )
-      }, idleTimeoutMs)
-      idleTimer.unref?.()
-    }
-
-    const armGraceTimer = (): void => {
-      if (!isTask || sseStopAbort.signal.aborted || graceTimer !== undefined) return
-      graceTimer = setTimeout(() => {
-        triggerBoundedTimeout(
-          `Doubao TaskMode stream stalled ${Math.round(graceTimeoutMs / 1000)}s after STREAM_TIMEOUT_CONTROL; retry the turn.`,
-        )
-      }, graceTimeoutMs)
-      graceTimer.unref?.()
-    }
-
-    if (isTask) refreshActivity(false)
+    const watchdog = createTaskWatchdog({
+      enabled: isTask,
+      idleTimeoutMs: options.taskIdleTimeoutMs ?? this.defaultTaskIdleTimeoutMs,
+      graceTimeoutMs: options.streamTimeoutGraceMs ?? this.defaultStreamTimeoutGraceMs,
+      sseStopAbort,
+      laneBAbort,
+    })
+    watchdog.start()
 
     const assemblerCallbacks: StreamCallbacks = {
       onText: (delta) => {
-        if (delta) refreshActivity(true)
+        if (delta) watchdog.refreshActivity(true)
         options.callbacks?.onText?.(delta)
       },
       onThinking: (delta) => {
-        if (delta) refreshActivity(true)
+        if (delta) watchdog.refreshActivity(true)
         options.callbacks?.onThinking?.(delta)
       },
       onEvent: (event) => {
@@ -332,17 +326,17 @@ export class UpstreamTransport {
           isStreamDone: () => streamDone || sseStopAbort.signal.aborted,
           signal: combinedSignal,
           declaredTools: options.declaredTools ?? [],
-          onActivity: () => refreshActivity(true),
+          onActivity: () => watchdog.refreshActivity(true),
           onToolCalls: (calls) => {
             if (calls.length === 0) return
             taskToolCalls = calls
-            clearTimers()
+            watchdog.clear()
             if (!sseStopAbort.signal.aborted) {
               sseStopAbort.abort(new Error('DSH_TOOL_HANDOFF'))
             }
           },
           onFatalError: (err) => {
-            clearTimers()
+            watchdog.clear()
             laneBFatalError = err
             laneBAbort.abort(err)
           },
@@ -358,18 +352,19 @@ export class UpstreamTransport {
     try {
       result = await consumeStream(response, assembler, sseSignal, (frame) => {
         if (frame.event === 'STREAM_TIMEOUT_CONTROL') {
-          armGraceTimer()
+          watchdog.armGraceTimer()
         } else if (isProgressFrame(frame)) {
-          refreshActivity(true)
+          watchdog.refreshActivity(true)
         }
       })
     } catch (error) {
       streamError = error
     } finally {
-      clearTimers()
+      watchdog.clear()
       streamDone = true
-      if ((boundedTimeoutError !== undefined || streamError !== undefined) && !laneBAbort.signal.aborted) {
-        laneBAbort.abort(boundedTimeoutError ?? streamError)
+      const timeoutErr = watchdog.getTimeoutError()
+      if (!laneBAbort.signal.aborted) {
+        laneBAbort.abort(timeoutErr ?? streamError ?? new Error('SSE_STREAM_ENDED'))
       }
       await responderPromise
     }
@@ -377,6 +372,7 @@ export class UpstreamTransport {
     if (laneBFatalError !== undefined) throw laneBFatalError
     if (isRiskOrAuthError(streamError)) throw streamError
 
+    const boundedTimeoutError = watchdog.getTimeoutError()
     const snapshot = result ?? assembler.partialResult()
     const shouldStopTask = isTask
       && !assembler.isEnded
@@ -424,7 +420,7 @@ export class UpstreamTransport {
       session.clearRiskCircuit(lease.epoch)
       return res
     } catch (error) {
-      if (error instanceof DoubaoUpstreamError && !error.local && error.code === CODE_RATE_LIMITED) {
+      if (error instanceof DoubaoUpstreamError && !error.local && (error.code === CODE_RATE_LIMITED || error.rateLimited)) {
         session.openRiskCircuit(lease.epoch, error.message)
       }
       throw error

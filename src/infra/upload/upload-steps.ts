@@ -18,6 +18,7 @@ import {
 } from '../../domain/wire/index.ts'
 import {
   FingerprintMissingError,
+  RiskCircuitBlockedError,
   type AccountSession,
   type DoubaoCredentials,
   type DoubaoHttpResult,
@@ -103,7 +104,7 @@ export function stepFailure(
   meta: {
     httpStatus?: number
     transport?: boolean
-    kind?: 'content_blocked' | 'rate_limited' | 'session_dead'
+    kind?: 'content_blocked' | 'rate_limited' | 'session_dead' | 'upstream'
     code?: number
     rateLimited?: boolean
   } = {},
@@ -170,13 +171,13 @@ async function runUploadHttp<T>(
   try {
     return await fn()
   } catch (error) {
-    if (error instanceof FingerprintMissingError) throw error
+    if (error instanceof FingerprintMissingError || error instanceof RiskCircuitBlockedError) throw error
     if (ctx.signal.aborted) throw ctx.signal.reason instanceof Error ? ctx.signal.reason : error
     throw stepFailure(name, (error as Error).message, { transport: true })
   }
 }
 
-function assertNoRiskOrSessionDead(ctx: UploadRunContext, name: string, res: DoubaoHttpResult<unknown>): void {
+function assertNoRiskOrSessionDead(ctx: UploadRunContext, name: string, res: DoubaoHttpResult<unknown>, cookieAuth = true): void {
   if (res.riskTriggered) {
     const detail = res.businessMessage ?? 'risk slider challenge'
     const err = stepFailure(name, `触发风控（${CODE_RATE_LIMITED}）${detail}`.trim(), {
@@ -187,7 +188,7 @@ function assertNoRiskOrSessionDead(ctx: UploadRunContext, name: string, res: Dou
     ctx.abortAll(err)
     throw err
   }
-  if (res.sessionDead) {
+  if (cookieAuth && res.sessionDead) {
     const detail = res.businessCode === CODE_SESSION_DEAD
       ? `登录态失效（${CODE_SESSION_DEAD}）${res.businessMessage ?? ''}`.trim()
       : `HTTP ${res.httpStatus} ${res.businessMessage ?? res.rawText.slice(0, 160)}`.trim()
@@ -200,8 +201,8 @@ function assertNoRiskOrSessionDead(ctx: UploadRunContext, name: string, res: Dou
   }
 }
 
-function requireJsonPayload<T>(ctx: UploadRunContext, name: string, res: DoubaoHttpResult<T>): T {
-  assertNoRiskOrSessionDead(ctx, name, res)
+function requireJsonPayload<T>(ctx: UploadRunContext, name: string, res: DoubaoHttpResult<T>, cookieAuth = true): T {
+  assertNoRiskOrSessionDead(ctx, name, res, cookieAuth)
   if (!res.ok) {
     if (res.httpStatus < 500 && MODERATION_PATTERN.test(res.rawText)) {
       throw stepFailure(name, `上游按内容审核拒绝（HTTP ${res.httpStatus}）${res.rawText.slice(0, 160)}`, {
@@ -211,6 +212,7 @@ function requireJsonPayload<T>(ctx: UploadRunContext, name: string, res: DoubaoH
     const codeTag = res.businessCode !== undefined ? ` code ${res.businessCode}` : ''
     throw stepFailure(name, `HTTP ${res.httpStatus}${codeTag} ${res.rawText.slice(0, 200)}`.trim(), {
       httpStatus: res.httpStatus,
+      ...(cookieAuth ? {} : { kind: 'upstream' as const }),
       ...(res.businessCode === undefined ? {} : { code: res.businessCode }),
     })
   }
@@ -233,11 +235,11 @@ export async function ensureStsTicket(ctx: UploadRunContext): Promise<StsUploadT
       capturedEpoch: ctx.capturedEpoch,
       signal: ctx.signal,
       timeoutMs: UPLOAD_STEP_TIMEOUT_MS,
-      respectRiskCircuit: false,
+      respectRiskCircuit: true,
       invalidateOnAuthFailure: true,
     }),
   )
-  const payload = requireJsonPayload(ctx, '申请上传凭证', res)
+  const payload = requireJsonPayload(ctx, '申请上传凭证', res, true)
   const data = payload.data
   const token = data?.upload_auth_token
   if (
@@ -262,11 +264,7 @@ export async function ensureStsTicket(ctx: UploadRunContext): Promise<StsUploadT
   return ticket
 }
 
-export async function applyImageUpload(
-  ctx: UploadRunContext,
-  image: NormalizedImage,
-  ticket: StsUploadTicket,
-): Promise<AppliedUpload> {
+export async function applyImageUpload(ctx: UploadRunContext, image: NormalizedImage, ticket: StsUploadTicket): Promise<AppliedUpload> {
   await ctx.beforeMetadataCall()
   const query: Array<[string, string]> = [
     ['Action', 'ApplyImageUpload'],
@@ -296,10 +294,10 @@ export async function applyImageUpload(
       signal: ctx.signal,
       timeoutMs: UPLOAD_STEP_TIMEOUT_MS,
       absorbCookies: false,
-      invalidateOnAuthFailure: true,
+      invalidateOnAuthFailure: false,
     }),
   )
-  const payload = requireJsonPayload(ctx, '申请上传地址', res)
+  const payload = requireJsonPayload(ctx, '申请上传地址', res, false)
   const address = payload.Result?.UploadAddress
   const store = address?.StoreInfos?.[0]
   const host = address?.UploadHosts?.[0]
@@ -315,11 +313,7 @@ export async function applyImageUpload(
   }
 }
 
-export async function putObjectToTos(
-  ctx: UploadRunContext,
-  image: NormalizedImage,
-  applied: AppliedUpload,
-): Promise<void> {
+export async function putObjectToTos(ctx: UploadRunContext, image: NormalizedImage, applied: AppliedUpload): Promise<void> {
   const headers = ctx.session.buildTosHeaders({
     auth: applied.auth,
     contentCrc32: crc32(image.bytes).toString(16).padStart(8, '0'),
@@ -336,16 +330,16 @@ export async function putObjectToTos(
       signal: ctx.signal,
       timeoutMs: UPLOAD_STEP_TIMEOUT_MS,
       absorbCookies: false,
-      invalidateOnAuthFailure: true,
+      invalidateOnAuthFailure: false,
     }),
   )
-  assertNoRiskOrSessionDead(ctx, '直传图片', res)
+  assertNoRiskOrSessionDead(ctx, '直传图片', res, false)
   if (res.ok && (res.businessCode === undefined || res.businessCode === 2000)) return
   const isModeration = res.httpStatus < 500 && MODERATION_PATTERN.test(res.rawText)
   throw stepFailure(
     '直传图片',
     `HTTP ${res.httpStatus} code ${String(res.businessCode)} ${res.rawText.slice(0, 200)}`,
-    isModeration ? { kind: 'content_blocked' } : { httpStatus: res.httpStatus },
+    isModeration ? { kind: 'content_blocked' } : { httpStatus: res.httpStatus, kind: 'upstream' },
   )
 }
 
@@ -382,10 +376,10 @@ export async function commitImageUpload(
       signal: ctx.signal,
       timeoutMs: UPLOAD_STEP_TIMEOUT_MS,
       absorbCookies: false,
-      invalidateOnAuthFailure: true,
+      invalidateOnAuthFailure: false,
     }),
   )
-  const payload = requireJsonPayload(ctx, '提交图片', res)
+  const payload = requireJsonPayload(ctx, '提交图片', res, false)
   const result = payload.Result?.Results?.[0]
   if (result?.UriStatus !== URI_STATUS_OK || result.Uri === undefined) {
     throw stepFailure('提交图片', `UriStatus ${String(result?.UriStatus)}（成功应为 ${URI_STATUS_OK}）`)
@@ -428,11 +422,11 @@ export async function preHandleAttachment(
       capturedEpoch: ctx.capturedEpoch,
       signal: ctx.signal,
       timeoutMs: UPLOAD_STEP_TIMEOUT_MS,
-      respectRiskCircuit: false,
+      respectRiskCircuit: true,
       invalidateOnAuthFailure: true,
     }),
   )
-  const payload = requireJsonPayload(ctx, '消息预处理', res)
+  const payload = requireJsonPayload(ctx, '消息预处理', res, true)
   if (payload.code !== undefined && payload.code !== 0) {
     const detail = `业务码 ${String(payload.code)} ${payload.msg ?? ''}`.trim()
     throw stepFailure('消息预处理', detail, MODERATION_PATTERN.test(detail) ? { kind: 'content_blocked' } : {})

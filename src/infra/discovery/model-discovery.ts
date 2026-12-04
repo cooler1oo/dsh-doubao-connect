@@ -28,7 +28,6 @@ import {
   DEFAULT_BOT_ID,
 } from '../../domain/wire/index.ts'
 import {
-  findDoubaoUserDataDir,
   listDoubaoProfiles,
   type AccountSession,
 } from '../account/index.ts'
@@ -63,7 +62,6 @@ export function defaultProfileDirs(): string[] {
     dirs.push(dir)
   }
   for (const profile of listDoubaoProfiles()) add(profile.dir)
-  if (dirs.length === 0) add(findDoubaoUserDataDir())
   return dirs
 }
 
@@ -134,7 +132,7 @@ async function fetchBriefListViaSession(
     body: { language_code: 'zh', bot_id: DEFAULT_BOT_ID },
     timeoutMs,
     respectRiskCircuit: true,
-    invalidateOnAuthFailure: true,
+    invalidateOnAuthFailure: false,
   })
   if (res.riskTriggered || res.sessionDead || !res.ok || res.payload === undefined) {
     return undefined
@@ -159,10 +157,10 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps = {}): ModelDiscov
   let httpFetchedAt = 0
   let inFlightRefresh: Promise<DoubaoModelInfo[]> | undefined
 
-  const discoveryCacheDirs = (): string[] => {
+  const discoveryCacheDirs = (profileDirs: readonly string[]): string[] => {
     const dirs: string[] = []
     const seen = new Set<string>()
-    for (const userData of listProfileDirs()) {
+    for (const userData of profileDirs) {
       for (const dbDir of CACHE_DB_DIRS) {
         const full = join(userData, 'Default', 'IndexedDB', dbDir)
         const key = full.toLowerCase()
@@ -175,8 +173,8 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps = {}): ModelDiscov
     return dirs
   }
 
-  const readPreferencesEntries = (): DiscoveredEntry[] => {
-    for (const dir of listProfileDirs()) {
+  const readPreferencesEntries = (profileDirs: readonly string[]): DiscoveredEntry[] => {
+    for (const dir of profileDirs) {
       const entries = readPreferencesFromDir(dir)
       if (entries.length > 0) return entries
     }
@@ -184,14 +182,15 @@ export function createModelDiscovery(deps: ModelDiscoveryDeps = {}): ModelDiscov
   }
 
   const discoverAllCachedModels = (): DiscoveredEntry[] => {
+    const profileDirs = listProfileDirs()
     const merged = new Map<string, DiscoveredEntry>()
     for (const entry of httpEntries ?? []) {
       if (!merged.has(entry.key)) merged.set(entry.key, entry)
     }
-    for (const entry of readPreferencesEntries()) {
+    for (const entry of readPreferencesEntries(profileDirs)) {
       if (!merged.has(entry.key)) merged.set(entry.key, entry)
     }
-    for (const dir of discoveryCacheDirs()) {
+    for (const dir of discoveryCacheDirs(profileDirs)) {
       for (const [key, entry] of scanLevelDbDir(dir)) {
         if (!merged.has(key)) merged.set(key, entry)
       }

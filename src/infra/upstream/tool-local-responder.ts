@@ -36,8 +36,10 @@ import {
   TOOL_LOCAL_UPLOAD_ENDPOINT,
 } from '../../domain/wire/index.ts'
 import {
+  RiskCircuitBlockedError,
   type AccountSession,
   type DoubaoCredentials,
+  type DoubaoHttpResult,
 } from '../account/index.ts'
 import { applyTaskBookkeeping, logTaskBridgeFailure } from './task-env.ts'
 
@@ -141,22 +143,36 @@ export async function runToolLocalResponder(
   }
 
   const postToolJson = async (endpoint: string, payload: Record<string, unknown>): Promise<PostOutcome> => {
-    const res = await session.requestApi<Record<string, unknown>>({
-      endpoint,
-      method: 'POST',
-      body: payload,
-      extraHeaders: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/plain, */*',
-      },
-      stripHeaders: ['last-event-id'],
-      ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-      capturedEpoch,
-      signal,
-      timeoutMs: TOOL_LOCAL_HTTP_TIMEOUT_MS,
-      respectRiskCircuit: false,
-      invalidateOnAuthFailure: false,
-    })
+    let res: DoubaoHttpResult<Record<string, unknown>>
+    try {
+      res = await session.requestApi<Record<string, unknown>>({
+        endpoint,
+        method: 'POST',
+        body: payload,
+        extraHeaders: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/plain, */*',
+        },
+        stripHeaders: ['last-event-id'],
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+        capturedEpoch,
+        signal,
+        timeoutMs: TOOL_LOCAL_HTTP_TIMEOUT_MS,
+        respectRiskCircuit: true,
+        invalidateOnAuthFailure: false,
+      })
+    } catch (error) {
+      if (error instanceof RiskCircuitBlockedError) {
+        onFatalError?.(
+          new DoubaoUpstreamError(error.message, CODE_RATE_LIMITED, true, {
+            kind: 'rate_limited',
+            local: true,
+          }),
+        )
+        return { ok: false, fatal: true }
+      }
+      throw error
+    }
 
     if (res.riskTriggered) {
       triggerRiskCircuit(res.businessMessage)
