@@ -205,7 +205,7 @@ export class UpstreamTransport {
         `Doubao session cookies missing: ${missing.join(', ')}`,
         undefined,
         false,
-        { kind: 'session_dead' },
+        { kind: 'session_dead', local: true },
       )
     }
 
@@ -291,6 +291,7 @@ export class UpstreamTransport {
 
     const response = streamResult.response
     let streamDone = false
+    let laneBSawActivity = false
     let taskToolCalls: EmulatedToolCall[] = []
     let localOperationRejected = false
 
@@ -326,7 +327,10 @@ export class UpstreamTransport {
           isStreamDone: () => streamDone || sseStopAbort.signal.aborted,
           signal: combinedSignal,
           declaredTools: options.declaredTools ?? [],
-          onActivity: () => watchdog.refreshActivity(true),
+          onActivity: () => {
+            laneBSawActivity = true
+            watchdog.refreshActivity(true)
+          },
           onToolCalls: (calls) => {
             if (calls.length === 0) return
             taskToolCalls = calls
@@ -351,7 +355,9 @@ export class UpstreamTransport {
     let streamError: unknown
     try {
       result = await consumeStream(response, assembler, sseSignal, (frame) => {
-        if (frame.event === 'STREAM_TIMEOUT_CONTROL') {
+        if (frame.event === 'SSE_REPLY_END') {
+          watchdog.clear()
+        } else if (frame.event === 'STREAM_TIMEOUT_CONTROL') {
           watchdog.armGraceTimer()
         } else if (isProgressFrame(frame)) {
           watchdog.refreshActivity(true)
@@ -363,7 +369,11 @@ export class UpstreamTransport {
       watchdog.clear()
       streamDone = true
       const timeoutErr = watchdog.getTimeoutError()
-      if (!laneBAbort.signal.aborted) {
+      const shouldAbortLaneB = timeoutErr !== undefined
+        || streamError !== undefined
+        || taskToolCalls.length > 0
+        || !laneBSawActivity
+      if (shouldAbortLaneB && !laneBAbort.signal.aborted) {
         laneBAbort.abort(timeoutErr ?? streamError ?? new Error('SSE_STREAM_ENDED'))
       }
       await responderPromise
@@ -389,7 +399,9 @@ export class UpstreamTransport {
     if (taskToolCalls.length > 0) {
       return { ...snapshot, toolCalls: taskToolCalls }
     }
-    if (boundedTimeoutError !== undefined) throw boundedTimeoutError
+    if (boundedTimeoutError !== undefined && !(assembler.isEnded && result !== undefined)) {
+      throw boundedTimeoutError
+    }
     if (localOperationRejected) {
       throw new DoubaoUpstreamError(
         'LOCAL_EXECUTION_UNAVAILABLE: Doubao task mode requested a local operation, but this plugin did not execute it through DSH tools.',

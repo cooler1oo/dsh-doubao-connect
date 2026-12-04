@@ -219,10 +219,13 @@ export async function cdpCommand(wsUrl: string, method: string, params: Record<s
     }, timeoutMs)
 
     socket.addEventListener('open', () => {
-      if (!settled) socket.send(JSON.stringify({ id: 1, method, params }))
+      if (settled) return
+      try { socket.send(JSON.stringify({ id: 1, method, params })) } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))), true)
+      }
     })
     socket.addEventListener('error', () => {
-      finish(() => reject(new Error('CDP socket error')))
+      finish(() => reject(new Error('CDP socket error')), true)
     })
     socket.addEventListener('close', () => {
       finish(() => reject(new Error(`CDP socket closed while running ${method}`)))
@@ -326,13 +329,15 @@ export async function readFingerprintViaCdp(wsUrl: string, deadline: number): Pr
   const socket = openSocket(wsUrl)
   if (socket === undefined) throw new Error('this Node build has no global WebSocket')
   let id = 0
-  const call = (method: string, params: Record<string, unknown> = {}): void => {
-    id += 1
-    socket.send(JSON.stringify({ id, method, params }))
-  }
   return await new Promise<WebFingerprint>((resolve, reject) => {
     let settled = false
     let reloadTimer: ReturnType<typeof setTimeout> | undefined
+    const call = (method: string, params: Record<string, unknown> = {}): void => {
+      id += 1
+      try { socket.send(JSON.stringify({ id, method, params })) } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))))
+      }
+    }
     const finish = (run: () => void): void => {
       if (settled) return
       settled = true

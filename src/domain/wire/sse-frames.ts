@@ -143,13 +143,15 @@ const PROGRESS_DATA_EVENTS = new Set<string>([
   'TASK_PROGRESS',
 ])
 
-function hasMeaningfulValue(value: unknown): boolean {
+const NUMERIC_METADATA_KEYS = new Set(['seq', 'index', 'id', 'ts', 'timestamp', 'time', 'code', 'status', 'event_id'])
+
+function hasMeaningfulValue(value: unknown, key?: string): boolean {
   if (typeof value === 'string') return value.length > 0
-  if (typeof value === 'number') return Number.isFinite(value) && value !== 0
+  if (typeof value === 'number') return Number.isFinite(value) && value !== 0 && !NUMERIC_METADATA_KEYS.has(key ?? '')
   if (typeof value === 'boolean') return value === true
   if (Array.isArray(value)) return value.some((item) => hasMeaningfulValue(item))
   if (value !== null && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).some((item) => hasMeaningfulValue(item))
+    return Object.entries(value as Record<string, unknown>).some(([k, item]) => hasMeaningfulValue(item, k))
   }
   return false
 }
@@ -196,8 +198,9 @@ function computeChannelDelta(
     channel.streamKind = 'incremental'
   } else if (mode === 'notify') {
     // `STREAM_MSG_NOTIFY` carries a snapshot of the message so far.
-    if (channel.emitted !== '' && piece.startsWith(channel.emitted)) {
-      delta = piece.slice(channel.emitted.length)
+    if (channel.emitted !== '') {
+      if (piece.startsWith(channel.emitted)) delta = piece.slice(channel.emitted.length)
+      else if (channel.emitted.startsWith(piece)) delta = ''
     }
     if (delta !== '') {
       channel.emitted += delta
@@ -220,6 +223,8 @@ function computeChannelDelta(
     } else if (channel.streamKind === 'cumulative') {
       if (piece.startsWith(channel.emitted)) {
         delta = piece.slice(channel.emitted.length)
+      } else if (channel.emitted.startsWith(piece)) {
+        delta = ''
       } else {
         channel.streamKind = 'incremental'
         delta = piece

@@ -131,8 +131,8 @@ export async function postAuthLogin(signal?: AbortSignal): Promise<DoubaoAuthVie
   const detail = await response.json().catch(
     () => ({ error: `HTTP ${String(response.status)}` }),
   ) as DoubaoAuthView & { error?: unknown }
-  if (!response.ok || detail.ok !== true) {
-    throw new Error(String(detail.error ?? `HTTP ${String(response.status)}`))
+  if (!response.ok) {
+    throw new Error(String(detail.error ?? detail.detail ?? `HTTP ${String(response.status)}`))
   }
   return detail
 }
