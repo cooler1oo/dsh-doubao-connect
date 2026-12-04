@@ -308,11 +308,11 @@ describe('Rework #38: AccountSession HTTP protocol, RiskCircuit isolation & Mode
     expect(afterTimeout.length).toBe(DOUBAO_MODELS.length)
     expect(calls).toBe(1)
 
-    // 2. 710012001 invalidates session epoch
+    // 2. NEW-01: brief_list uses invalidateOnAuthFailure: false so 710012001 degrades gracefully without wiping disk credentials
     const epochBefore = session.getEpoch()
     await discovery.refresh({ force: true })
     expect(calls).toBe(2)
-    expect(session.getEpoch()).toBe(epochBefore + 1)
+    expect(session.getEpoch()).toBe(epochBefore)
 
     // 3. Open RiskCircuit -> 0 upstream calls
     session.openRiskCircuit(session.getEpoch(), '710022004')

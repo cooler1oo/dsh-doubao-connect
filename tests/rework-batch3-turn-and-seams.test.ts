@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ConversationStore,
+  countNonSystemMessages,
   isContinuation,
   messagesPrefixHash,
 } from '../src/domain/session/index.ts'
@@ -31,9 +32,10 @@ describe('Rework #41 — Slice 1: prefix hash resilience against system & dynami
     ]
 
     const store = new ConversationStore()
-    store.remember('sess-1', 'conv-1', turn1.length + 1, Date.now(), undefined, {
-      prefixHash: messagesPrefixHash(turn1, turn1.length),
-      prefixHashCount: turn1.length,
+    const nonSysCount = countNonSystemMessages(turn1)
+    store.remember('sess-1', 'conv-1', nonSysCount + 1, Date.now(), undefined, {
+      prefixHash: messagesPrefixHash(turn1, nonSysCount),
+      prefixHashCount: nonSysCount,
     })
 
     const state = store.get('sess-1')

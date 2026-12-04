@@ -510,7 +510,7 @@ describe('probe caching & invalidation (#42)', () => {
     expect(envB[0]).toEqual({ dir: profileB, source: 'appdata' })
   })
 
-  it('does not cache empty probe results so a newly started Doubao client is found immediately', () => {
+  it('caches empty probe results within TTL to prevent repeated PowerShell freezes, and refreshes after TTL', () => {
     const live = makeProfile(join(root, 'late-start'))
     let started = false
     const processSpy = vi.fn(() => (started ? [`Doubao.exe "--user-data-dir=${live}"`] : []))
@@ -528,7 +528,7 @@ describe('probe caching & invalidation (#42)', () => {
     expect(processSpy).toHaveBeenCalledTimes(1)
 
     started = true
-    const second = listDoubaoProfiles({
+    const withinTtl = listDoubaoProfiles({
       env: {},
       appDataBases: [],
       processCommandLines: processSpy,
@@ -536,7 +536,18 @@ describe('probe caching & invalidation (#42)', () => {
       platform: 'win32',
       now: () => clock + 10,
     })
-    expect(second).toEqual([{ dir: live, source: 'process' }])
+    expect(withinTtl).toEqual([])
+    expect(processSpy).toHaveBeenCalledTimes(1)
+
+    const afterTtl = listDoubaoProfiles({
+      env: {},
+      appDataBases: [],
+      processCommandLines: processSpy,
+      scanRoots: [],
+      platform: 'win32',
+      now: () => clock + PROFILE_CACHE_TTL_MS + 1,
+    })
+    expect(afterTtl).toEqual([{ dir: live, source: 'process' }])
     expect(processSpy).toHaveBeenCalledTimes(2)
   })
 })
