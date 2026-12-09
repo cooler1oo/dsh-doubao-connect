@@ -15,5 +15,5 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: 全部测试（包括慢测试）
-        run: npx vitest run
+      - name: 完整门禁与全部测试（含慢测试）
+        run: npm run check
