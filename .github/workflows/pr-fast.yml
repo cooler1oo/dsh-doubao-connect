@@ -4,6 +4,10 @@ name: PR 快检查
 on:
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   fast:
     if: ${{ !startsWith(github.head_ref, 'batch/') }}
@@ -18,8 +22,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: 规则检查（和 ① 一样，防止有人跳过本地钩子）
-        run: npm run lint --if-present
+      - name: 静态门禁与构建（typecheck / arch / locale / build）
+        run: |
+          npm run lint --if-present
+          npm run typecheck
+          npm run check:arch
+          npm run check:locale
+          npm run build
       - name: 只跑和这次改动相关的测试
         env:
           BASE: origin/${{ github.base_ref }}
